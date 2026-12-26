@@ -73,12 +73,21 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 .day .d{font-family:var(--num);font-size:28px;font-weight:700;line-height:1;color:var(--redt);width:84px;white-space:nowrap}
 .day .d small{display:block;font:13px/1.4 system-ui,sans-serif;color:var(--mute)}
 .day strong{display:block}.day .m{font-size:14px;color:var(--mute)}.day .v{font-family:var(--num);font-size:24px;font-weight:600;text-align:end}.day .v small{font-size:14px}
+.hb{display:flex;gap:8px;flex:none}.hb .btn{padding:0 14px}
+#list.sel button.day{grid-template-columns:28px auto minmax(0,1fr) auto}
+.ck{width:26px;height:26px;border:2px solid var(--mute);border-radius:50%;display:grid;place-items:center;color:transparent}
+.ck svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:3.5}
+.day[aria-pressed=true]{background:var(--soft)!important}.day[aria-pressed=true] .ck{background:var(--red);border-color:var(--red);color:#fff}
+#pickBar{position:fixed;z-index:900;inset:auto 0 calc(64px + env(safe-area-inset-bottom));display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:880px;margin:auto;padding:10px 16px;background:var(--bg);border-top:1px solid var(--line)}
+#pickBar .btn:disabled{opacity:.45}
+#list.sel{padding-bottom:76px}
 .empty{padding:36px 0;text-align:center}.empty .btn{margin-top:14px}
 </style>
 <section id="log" hidden><div class="wrap">
-  <div class="head"><h1>滑走ログ</h1><button class="btn quiet" id="imp1">GPX読込</button></div>
+  <div class="head"><h1>滑走ログ</h1><div class="hb"><button class="btn quiet" id="pick">選択</button><button class="btn quiet" id="imp1">GPX読込</button></div></div>
   <p class="mute" id="logNote"></p>
   <div id="list"></div>
+  <div id="pickBar" hidden><button class="btn quiet" id="pickAll">すべて選択</button><button class="btn main" id="pickDel">削除</button></div>
 </div></section>
 
 <style>

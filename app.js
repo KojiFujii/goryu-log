@@ -222,16 +222,43 @@ $('lock').onclick = () => { $('dark').hidden = false; document.documentElement.r
 }
 
 // ---------------- ログ一覧
+let picking = false; const picked = new Set();
 function renderLog() {
-  const D = shown(), demo = D === samples;
+  const D = shown(), demo = D === samples; if (!D.length) picking = false;
+  for (const i of picked) if (!picking || !D.some(d => d.id === i)) picked.delete(i);
+  $('pick').hidden = !D.length; $('pick').textContent = picking ? 'やめる' : '選択'; $('imp1').hidden = picking; $('list').classList.toggle('sel', picking);
+  $('pickBar').hidden = !picking; $('pickDel').disabled = !picked.size; $('pickDel').textContent = picked.size ? `${picked.size}件を削除` : '削除'; $('pickAll').textContent = D.length && picked.size === D.length ? '選択を解除' : 'すべて選択';
   $('logNote').textContent = demo && D.length ? '表示中はサンプル(架空の滑走)です。最初の記録を保存すると消えます。' : '';
   $('list').innerHTML = D.length ? D.map(d => {
     const t = new Date(d.t0), s = d.sum;
-    return `<button class="day" data-id="${esc(d.id)}"><span class="d">${t.getMonth() + 1}/${t.getDate()}<small>${t.getFullYear()} ${WD[t.getDay()]}</small></span><span><strong>${s.runs}本 ・ ${km(s.dist)}km</strong><span class="m">最高 ${kmh(s.max)}km/h ・ ${hm(d.t0)}–${hm(d.t1)}${d.demo && !demo ? ' ・ 模擬' : ''}</span></span><span class="v">${int(s.vert)}<small>m</small></span></button>`;
+    return `<button class="day" data-id="${esc(d.id)}"${picking ? ` aria-pressed="${picked.has(d.id)}"` : ''}>${picking ? '<span class="ck"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg></span>' : ''}<span class="d">${t.getMonth() + 1}/${t.getDate()}<small>${t.getFullYear()} ${WD[t.getDay()]}</small></span><span><strong>${s.runs}本 ・ ${km(s.dist)}km</strong><span class="m">最高 ${kmh(s.max)}km/h ・ ${hm(d.t0)}–${hm(d.t1)}${d.demo && !demo ? ' ・ 模擬' : ''}</span></span><span class="v">${int(s.vert)}<small>m</small></span></button>`;
   }).join('') : `<div class="empty"><h2>まだ記録がありません</h2><p class="mute">ゲレンデで「記録を始める」を押すと、ここに1日ずつ残ります。</p><button class="btn" id="showS">サンプルを見る</button></div>`;
   if ($('showS')) $('showS').onclick = () => { makeSamples(); renderLog(); };
 }
-$('list').onclick = e => { const b = e.target.closest('.day'); if (b) location.hash = 'day-' + b.dataset.id; };
+$('list').onclick = e => { const b = e.target.closest('.day'); if (!b) return;
+  if (!picking) { location.hash = 'day-' + b.dataset.id; return; }
+  const i = b.dataset.id; picked.has(i) ? picked.delete(i) : picked.add(i); renderLog();
+};
+$('pick').onclick = () => { picking = !picking; $('toast').hidden = true; renderLog(); };
+$('pickAll').onclick = () => { const D = shown(), all = picked.size === D.length; picked.clear(); if (!all) D.forEach(d => picked.add(d.id)); renderLog(); };
+$('pickDel').onclick = async () => {
+  const L = shown().filter(d => picked.has(d.id)); if (!L.length) return;
+  if (!await ask(`${L.length}件の記録を削除しますか？`, '滑走データとメモを端末から消します。', '削除する')) return;
+  if (await removeDays(L)) picking = false; renderLog();
+};
+// 削除して、数秒間は元に戻せるようにする
+async function removeDays(L) {
+  const demo = L.every(d => samples.includes(d));
+  try { if (!demo) for (const d of L) await Store.del(d.id); } catch { toast('削除できなかった記録があります'); days = (await Store.all().catch(() => days)).sort((a, b) => b.t0 - a.t0); return false; }
+  if (demo) samples = samples.filter(d => !L.includes(d)); else days = days.filter(d => !L.includes(d));
+  if (L.includes(cur)) cur = null;
+  toast(`${L.length}件を削除しました`, '元に戻す', async () => {
+    const by = (a, b) => b.t0 - a.t0;
+    if (demo) samples = samples.concat(L).sort(by); else { try { for (const d of L) await Store.put(d); } catch { toast('元に戻せませんでした'); return; } days = days.concat(L).sort(by); }
+    if (!$('log').hidden) renderLog(); if (!$('season').hidden) renderSeason();
+  });
+  return true;
+}
 function makeSamples() {
   if (samples.length) return;
   const at = (n, h, m) => { const d = new Date(); d.setDate(d.getDate() - n); d.setHours(h, m, 0, 0); return d.getTime(); };
@@ -313,9 +340,9 @@ $('seek').oninput = e => { pause(); seek(e.target.value / 1000); };
 $('back').onclick = () => location.hash = 'log';
 $('memo').onchange = async e => { cur.memo = e.target.value; if (!samples.includes(cur)) await Store.put(cur).catch(() => toast('保存できませんでした')); };
 $('del').onclick = async () => {
-  const d = cur; if (samples.includes(d)) return toast('サンプルは、最初の記録を保存すると消えます');
+  const d = cur;
   if (!await ask('この日を削除しますか？', '滑走データとメモを端末から消します。', '削除する')) return;
-  await Store.del(d.id); days = days.filter(x => x !== d); cur = null; location.hash = 'log'; toast('削除しました', '元に戻す', async () => { await Store.put(d); days = days.concat(d).sort((a, b) => b.t0 - a.t0); renderLog(); });
+  if (await removeDays([d])) location.hash = 'log';
 };
 
 // ---------------- GPX・バックアップ
@@ -384,8 +411,8 @@ function route() {
   document.querySelectorAll('nav a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + (v === 'day' ? 'log' : v)));
   pause(); scrollTo(0, 0);
   if (v === 'rec') { if (!mapRec) { mapRec = makeMap('mapRec'); dot = me(); mapRec.on('dragstart', () => { follow = false; clearTimeout(mapRec.ft); mapRec.ft = setTimeout(() => follow = true, 15000); }); } mapRec.invalidateSize(); if (!rec) mapRec.fitBounds(R.bounds, { animate: false }); else tick(); }
-  if (v === 'log') renderLog(); if (v === 'season') renderSeason();
-  if (v === 'day') openDay(h.startsWith('day-') ? h.slice(4) : shown()[0].id);
+  if (v !== 'log') picking = false; if (v === 'log') renderLog(); if (v === 'season') renderSeason();
+  if (v === 'day') openDay(h.startsWith('day-') ? h.slice(4) : shown()[0]?.id);
 }
 (async () => {
   if (TRIAL) { $('trialBox').hidden = false; $('recNote').hidden = true; $('start').textContent = '模擬の滑走で試す'; $('layerNote').textContent = 'お試し版では背景地図を表示できません。リフトの位置だけを表示します。'; }
