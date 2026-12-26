@@ -108,6 +108,14 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 @media(max-width:480px){.big{grid-template-columns:repeat(3,minmax(0,1fr))}.big .n{font-size:28px}}
 .share{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:8px 0 6px}.share i{display:block}
 .legend{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:14px;margin-bottom:20px}
+#wx{margin:4px 0 22px}
+#wx table{width:100%;border-collapse:collapse}#wx th{font-weight:500;font-size:14px;color:var(--mute);text-align:start;padding:7px 8px 7px 0}
+#wx td{padding:7px 8px 7px 0;border-top:1px solid var(--line);font-weight:600}#wx tbody th{border-top:1px solid var(--line);width:27%}
+#wx td .n{font-size:21px}#wx td small{font-weight:400;font-size:13px;color:var(--mute)}
+#wx .acts{margin:12px 0 0}#wx .acts .btn{min-height:44px;font-size:14px}
+#wxForm{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px;margin:0 0 22px;background:var(--soft);border-radius:12px}
+#wxForm label{font-size:14px}#wxForm label b{font-weight:400}#wxForm p{grid-column:1/-1}
+#wxForm input,#wxForm select{display:block;width:100%;min-height:46px;margin-top:4px;padding:0 10px;font-size:16px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)}
 #segs{margin:6px 0 20px}
 #segs .s{display:grid;grid-template-columns:46px minmax(0,1fr);border-bottom:1px solid var(--line)}
 #segs .s>b{align-self:stretch;display:grid;place-items:center;font-family:var(--num);font-size:22px;color:#fff;background:var(--red)}
@@ -134,6 +142,17 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
     <input type="range" id="seek" min="0" max="1000" value="0" aria-label="リプレイ位置">
     <div class="big" id="dayBig"></div>
     <h2>時間の使い方</h2><div class="share" id="share"></div><div class="legend" id="shareKey"></div>
+    <h2>天気と雪</h2><div id="wx"></div>
+    <form id="wxForm" hidden>
+      <label for="mC">天気<select id="mC"></select></label>
+      <label for="mQ">雪質<select id="mQ"></select></label>
+      <label for="mW">風速 (m/s)<input id="mW" type="number" inputmode="decimal" min="0" max="60" step="0.1"></label>
+      <label for="mT">気温 (℃)<input id="mT" type="text" inputmode="text" maxlength="5"></label>
+      <label for="mS"><span>積雪 <b class="p0"></b> (cm)</span><input id="mS" type="number" inputmode="numeric" min="0" max="900"></label>
+      <label for="mB"><span>積雪 <b class="p1"></b> (cm)</span><input id="mB" type="number" inputmode="numeric" min="0" max="900"></label>
+      <p class="mute">入力した項目は、自動の値より優先して表示します。積雪は<a id="snowUrl" target="_blank" rel="noopener">公式の天候情報</a>で確認できます(表示されるのは今日の値)。</p>
+      <button type="button" class="btn quiet" id="wxNo">やめる</button><button class="btn main" id="wxOk">保存</button>
+    </form>
     <h2>1本ごとの記録</h2><div id="segs"></div>
     <label for="memo"><h2>メモ</h2></label><textarea id="memo" placeholder="雪質、コース、一緒に行った人など"></textarea>
     <div class="acts"><button class="btn" id="gpx">GPXを書き出す</button><button class="btn quiet" id="del">この日を削除</button></div>
@@ -173,7 +192,7 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
   <h2>バックアップ</h2><p class="mute">記録はこの端末のブラウザの中だけに保存されます。ブラウザのデータを消すと記録も消えます。</p>
   <div class="acts"><button class="btn" id="bak">すべて書き出す</button><button class="btn" id="res">バックアップを読み込む</button><button class="btn quiet" id="imp2">GPXを読み込む</button></div>
   <h2>判定のしくみ</h2><p class="mute">標高の変化と、リフトの位置に沿って上っているかで、リフトと滑走を分けます。4分未満の立ち止まりは同じ1本として数えます。最高速度は、GPSの1点だけの跳ねを除いた値です。スマホのGPSなので、速度と距離は目安です。</p>
-  <h2>データの出典</h2><p class="mute">リフトとコースの位置(コース名は公式コースガイドの図を参考に付与): © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)<br>背景地図: <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院 地理院タイル</a><br>個人用の非公式アプリです。スキー場とは関係ありません。</p>
+  <h2>データの出典</h2><p class="mute">リフトとコースの位置(コース名は公式コースガイドの図を参考に付与): © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)<br>背景地図: <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院 地理院タイル</a><br>天気・気温・風速・降雪: <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0)。気象モデルの計算値で、現地の実測ではありません。取得のとき、スキー場の位置と日付だけを送ります(スキー場の外で記録した日は、約1km単位に丸めた場所)。<br>個人用の非公式アプリです。スキー場とは関係ありません。</p>
 </div></section>
 </main>
 

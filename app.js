@@ -190,12 +190,12 @@ async function stop() {
   $('mapRec').style.height = ''; mapRec.track.clearLayers(); dot.remove(); mapRec.invalidateSize(); mapRec.fitBounds(R.bounds);
   if (ok) location.hash = 'day-' + ok.id; else toast('記録が短すぎるため保存しませんでした');
 }
-async function store(pts, ex) {
+async function store(pts, ex, quiet) {
   if (pts.length < 5) return null;
   const d = { id: String(pts[0][0]), t0: pts[0][0], t1: pts[pts.length - 1][0], pts, memo: '', ex: [], off: 0, ...ex };
   d.sum = Engine.analyze(pts, R.lifts, d).sum;
   try { await Store.put(d); } catch { toast('端末に保存できませんでした。空き容量を確認してください'); return null; }
-  days = days.filter(x => x.id !== d.id).concat(d).sort((a, b) => b.t0 - a.t0); return d;
+  days = days.filter(x => x.id !== d.id).concat(d).sort((a, b) => b.t0 - a.t0); if (!d.wx && !quiet) loadWx(d); return d;
 }
 $('start').onclick = () => start(); $('stop').onclick = stop;
 
@@ -231,7 +231,7 @@ function renderLog() {
   $('logNote').textContent = demo && D.length ? '表示中はサンプル(架空の滑走)です。最初の記録を保存すると消えます。' : '';
   $('list').innerHTML = D.length ? D.map(d => {
     const t = new Date(d.t0), s = d.sum;
-    return `<button class="day" data-id="${esc(d.id)}"${picking ? ` aria-pressed="${picked.has(d.id)}"` : ''}>${picking ? '<span class="ck"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg></span>' : ''}<span class="d">${t.getMonth() + 1}/${t.getDate()}<small>${t.getFullYear()} ${WD[t.getDay()]}</small></span><span><strong>${s.runs}本 ・ ${km(s.dist)}km</strong><span class="m">最高 ${kmh(s.max)}km/h ・ ${hm(d.t0)}–${hm(d.t1)}${d.demo && !demo ? ' ・ 模擬' : ''}</span></span><span class="v">${int(s.vert)}<small>m</small></span></button>`;
+    return `<button class="day" data-id="${esc(d.id)}"${picking ? ` aria-pressed="${picked.has(d.id)}"` : ''}>${picking ? '<span class="ck"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg></span>' : ''}<span class="d">${t.getMonth() + 1}/${t.getDate()}<small>${t.getFullYear()} ${WD[t.getDay()]}</small></span><span><strong>${s.runs}本 ・ ${km(s.dist)}km</strong><span class="m">最高 ${kmh(s.max)}km/h ・ ${hm(d.t0)}–${hm(d.t1)}${d.demo && !demo ? ' ・ 模擬' : ''}</span>${wxLine(d) ? `<span class="m" style="display:block">${esc(wxLine(d))}</span>` : ''}</span><span class="v">${int(s.vert)}<small>m</small></span></button>`;
   }).join('') : `<div class="empty"><h2>まだ記録がありません</h2><p class="mute">ゲレンデで「記録を始める」を押すと、ここに1日ずつ残ります。</p><button class="btn" id="showS">サンプルを見る</button></div>`;
   if ($('showS')) $('showS').onclick = () => { makeSamples(); renderLog(); };
 }
@@ -268,17 +268,86 @@ function makeSamples() {
     [at(7, 9, 15), 29, [S4, T, S4, ['R', 'toomi', 1.15], ['R', 'toGon', .5], G, ['R', 'toGp'], A4, ['R', 'al4'], A3, g, A3, ['R', 'gp', 1.1], ['R', 'low', .9]]],
     [at(14, 10, 5), 53, [S4, ['R', 'toomi', .8], S4, ['R', 'toomi', .85], S4, T, ['R', 'toGon', .5], G, ['R', 'toA1'], A1, ['R', 'pano', .9], A1, ['R', 'down', .85]]],
   ];
-  samples = plans.map(([t, s, pl], i) => { const pts = Engine.sample(t, pl, s, R.lifts); return { id: 's' + i, demo: 1, t0: t, t1: pts[pts.length - 1][0], pts, memo: i ? '' : '晴れ。朝いちのパノラマが気持ちよかった。', ex: [], off: 0, sum: Engine.analyze(pts, R.lifts).sum }; });
+  const W = [[[1, -9, -7, 4.2, 9.1, 95, 6], [1, -4, -1, 1.8, 5.2, 40, 3]], [[73, -11, -9, 7.5, 15.3, 82, 18], [71, -5, -3, 2.9, 8, 32, 9]], [[3, -6, -4, 3.1, 7.4, 60, 0], [3, -1, 2, 1.2, 4.1, 15, 0]]].map(v => ({ n: ['山頂', 'ふもと'], v: v.map(([c, lo, hi, w, g, sd, sf]) => ({ c, lo, hi, w, g, sd, sf })) }));
+  samples = plans.map(([t, s, pl], i) => { const pts = Engine.sample(t, pl, s, R.lifts); return { id: 's' + i, demo: 1, t0: t, t1: pts[pts.length - 1][0], pts, memo: i ? '' : '晴れ。朝いちのパノラマが気持ちよかった。', ex: [], off: 0, wx: W[i], wm: i ? {} : { ss: 90, sb: 35, q: 'パウダー' }, sum: Engine.analyze(pts, R.lifts).sum }; });
 }
 
 // ---------------- 1日の詳細
 let mapDay, mark, cur = null, A = null, sel = null, pos = 0, playing = 0, seq = [];
+// ---------------- 天気と雪 (Open-Meteo)。d.wx=自動取得, d.wm=手入力
+const WMO = c => c == null ? '' : c === 0 ? '快晴' : c === 1 ? '晴れ' : c === 2 ? '晴れ時々曇り' : c === 3 ? '曇り' : c < 50 ? '霧' : c < 60 ? '霧雨' : c < 70 ? '雨' : c === 71 ? '小雪' : c === 73 ? '雪' : c === 75 ? '大雪' : c === 77 ? '霧雪' : c < 83 ? 'にわか雨' : c === 85 ? 'にわか雪' : c === 86 ? '強いにわか雪' : '雷雨';
+const SKY = ['快晴', '晴れ', '曇り', '小雪', '雪', '大雪', '吹雪', '霧・ガス', '雨'], SNOW = ['パウダー', '圧雪', '締まった雪', 'アイスバーン', '湿雪・重い雪', 'シャバ雪', 'コブ', '腐れ雪'];
+const num = (v, lo, hi) => { v = typeof v === 'string' ? v.replace(/[０-９．－−ー]/g, c => '０１２３４５６７８９'.includes(c) ? '０１２３４５６７８９'.indexOf(c) : c === '．' ? '.' : '-').trim() : v; return v === '' || v == null || !isFinite(+v) ? null : Math.max(lo, Math.min(hi, +v)); };
+function wxPlaces(d) {
+  const p = d.pts[d.pts.length >> 1]; if (Engine.dist(p, [0, ...R.center]) < 6000) return R.wx;
+  const s = d.sum || {}, r = v => Math.round(v * 100) / 100; return [['最高地点', r(p[1]), r(p[2]), Math.round(s.hi ?? 0)], ['最低地点', r(p[1]), r(p[2]), Math.round(s.lo ?? 0)]];
+}
+function wxPick(h, t0, t1) { // 滑走時間帯の値にまとめる
+  const T = h.time, a = Math.floor(t0 / 36e5) * 3600, b = Math.ceil(t1 / 36e5) * 3600, ix = T.map((t, i) => t >= a && t <= b ? i : -1).filter(i => i >= 0);
+  const get = k => ix.map(i => (h[k] || [])[i]).filter(v => v != null), avg = v => v.length ? v.reduce((x, y) => x + y, 0) / v.length : null, r1 = v => v == null ? null : Math.round(v * 10) / 10;
+  const c = get('weather_code'), cnt = {}; c.forEach(v => cnt[v] = (cnt[v] || 0) + 1); const code = Object.keys(cnt).map(Number).sort((x, y) => cnt[y] - cnt[x] || y - x)[0] ?? null;
+  const t = get('temperature_2m'), g = get('wind_gusts_10m'), sd = get('snow_depth'), end = Math.ceil(t0 / 36e5) * 3600;
+  const sf = T.map((x, i) => x > end - 86400 && x <= end ? h.snowfall?.[i] : null).filter(v => v != null);
+  if (!t.length && !c.length) return null;
+  return { c: code, lo: t.length ? r1(Math.min(...t)) : null, hi: t.length ? r1(Math.max(...t)) : null, w: r1(avg(get('wind_speed_10m'))), g: g.length ? r1(Math.max(...g)) : null, sd: sd.length ? Math.round(sd[sd.length - 1] * 100) : null, sf: sf.length ? r1(sf.reduce((x, y) => x + y, 0)) : null };
+}
+const wxBusy = new Set();
+async function loadWx(d, tell) {
+  if (TRIAL || d.demo || wxBusy.has(d.id)) return; wxBusy.add(d.id); d.wxErr = 0; if (cur === d) renderWx();
+  const P = wxPlaces(d), day = t => new Date(t + 324e5).toISOString().slice(0, 10); // 日本時間の日付
+  const q = `latitude=${P.map(p => p[1])}&longitude=${P.map(p => p[2])}&elevation=${P.map(p => p[3])}&hourly=temperature_2m,weather_code,wind_speed_10m,wind_gusts_10m,snow_depth,snowfall&wind_speed_unit=ms&timeformat=unixtime&timezone=Asia%2FTokyo&start_date=${day(d.t0 - 864e5)}&end_date=${day(d.t1)}`;
+  const hosts = ['api', 'historical-forecast-api']; if (Date.now() - d.t0 > 80 * 864e5) hosts.reverse();
+  let wx = null;
+  for (const h of hosts) {
+    try {
+      const res = await fetch(`https://${h}.open-meteo.com/v1/forecast?${q}`, { signal: AbortSignal.timeout(15000) }); if (!res.ok) continue;
+      let j = await res.json(); j = Array.isArray(j) ? j : [j]; const v = j.map(x => x.hourly && wxPick(x.hourly, d.t0, d.t1));
+      if (v[0]) { wx = { n: P.map(p => p[0]), v: [v[0], v[1] || v[0]] }; break; }
+    } catch { }
+  }
+  wxBusy.delete(d.id); const live = days.includes(d);
+  if (wx) { d.wx = wx; delete d.wxErr; if (live) await Store.put(d).catch(() => { }); } else { d.wxErr = 1; if (tell) toast('天気を取得できませんでした。時間をおいて試してください'); }
+  if (cur === d) renderWx(); if (live && !$('log').hidden && !picking) renderLog();
+}
+const deg = v => String(v).replace('-', '−');
+function wxLine(d) { // 一覧に出す1行
+  const m = d.wm || {}, a = d.wx?.v[0] || {}, o = [m.c || WMO(a.c), m.t != null ? deg(m.t) + '℃' : a.lo != null ? deg(Math.round((a.lo + a.hi) / 2)) + '℃' : '', m.w != null ? `風${m.w}m/s` : a.w != null ? `風${Math.round(a.w)}m/s` : '', m.ss != null ? `積雪${m.ss}cm` : m.sb != null ? `積雪${m.sb}cm` : ''].filter(Boolean);
+  return o.join(' ・ ');
+}
+function renderWx() {
+  const d = cur, m = d.wm || {}, x = d.wx, n = x?.n || wxPlaces(d).map(p => p[0]), a = x?.v || [{}, {}], no = '<small>–</small>';
+  const N = (v, u) => `<span class="n">${v}</span><small> ${u}</small>`, tag = '<small> 入力</small>', one = h => `<td colspan="2">${h}${tag}</td>`, two = f => a.map((v, i) => `<td>${f(v, i) || no}</td>`).join('');
+  const rows = [
+    ['天気', m.c ? one(esc(m.c)) : two(v => WMO(v.c))],
+    ['気温', m.t != null ? one(N(deg(m.t), '℃')) : two(v => v.lo == null ? '' : N(Math.round(v.lo) === Math.round(v.hi) ? deg(Math.round(v.lo)) : deg(Math.round(v.lo)) + '〜' + deg(Math.round(v.hi)), '℃'))],
+    ['風速', m.w != null ? one(N(m.w, 'm/s')) : two(v => v.w == null ? '' : N(v.w, 'm/s') + (v.g == null ? '' : `<br><small>最大瞬間 ${v.g}</small>`))],
+    ['積雪', two((v, i) => { const h = i ? m.sb : m.ss; return h != null ? N(h, 'cm') + tag : v.sd == null ? '' : N(v.sd, 'cm') + '<small> 推定</small>'; })],
+    ['前日からの降雪', two(v => v.sf == null ? '' : N(v.sf, 'cm'))]];
+  if (m.q) rows.push(['雪質', one(esc(m.q))]);
+  const busy = wxBusy.has(d.id), msg = busy ? '天気を取得しています…' : TRIAL && !x ? 'お試し版では自動取得できません。' : d.wxErr ? '天気を取得できませんでした。電波のある場所で取り直せます。' : '';
+  $('wx').innerHTML = `<table><thead><tr><th></th><th>${esc(n[0])}</th><th>${esc(n[1])}</th></tr></thead><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th>${v}</tr>`).join('')}</tbody></table>${msg ? `<p class="mute">${msg}</p>` : ''}<div class="acts"><button class="btn quiet" id="wxEd">積雪・雪質を入力</button>${!d.demo && !TRIAL && !busy ? `<button class="btn quiet" id="wxRe">${x ? '天気を取り直す' : '天気を取得'}</button>` : ''}</div>`;
+  $('wxEd').onclick = () => { fillWx(); $('wxForm').hidden = false; $('wxForm').scrollIntoView({ block: 'nearest' }); };
+  if ($('wxRe')) $('wxRe').onclick = () => loadWx(d, true);
+}
+$('mC').innerHTML = '<option value="">自動</option>' + SKY.map(v => `<option>${v}</option>`).join(''); $('mQ').innerHTML = '<option value="">未入力</option>' + SNOW.map(v => `<option>${v}</option>`).join(''); $('snowUrl').href = R.snowUrl;
+function fillWx() {
+  const m = cur.wm || {}, n = cur.wx?.n || wxPlaces(cur).map(p => p[0]); $('mC').value = m.c || ''; $('mQ').value = m.q || ''; $('mW').value = m.w ?? ''; $('mT').value = m.t ?? ''; $('mS').value = m.ss ?? ''; $('mB').value = m.sb ?? '';
+  document.querySelector('.p0').textContent = n[0]; document.querySelector('.p1').textContent = n[1]; $('mW').placeholder = $('mT').placeholder = '自動';
+}
+const cleanWm = m => { const o = {}; if (!m || typeof m !== 'object') return o; if (SKY.includes(m.c)) o.c = m.c; if (SNOW.includes(m.q)) o.q = m.q; for (const [k, lo, hi] of [['w', 0, 60], ['t', -40, 40], ['ss', 0, 900], ['sb', 0, 900]]) { const v = num(m[k], lo, hi); if (v != null) o[k] = v; } return o; };
+const cleanWx = x => { if (!x || !Array.isArray(x.v) || !Array.isArray(x.n)) return undefined; const f = v => Object.fromEntries(['c', 'lo', 'hi', 'w', 'g', 'sd', 'sf'].map(k => [k, num(v?.[k], -99, 9999)])); return { n: [String(x.n[0]), String(x.n[1])], v: [f(x.v[0]), f(x.v[1])] }; };
+$('wxNo').onclick = () => $('wxForm').hidden = true;
+$('wxForm').onsubmit = async e => {
+  e.preventDefault(); const d = cur; d.wm = cleanWm({ c: $('mC').value, q: $('mQ').value, w: $('mW').value, t: $('mT').value, ss: $('mS').value, sb: $('mB').value }); $('wxForm').hidden = true; renderWx();
+  if (!samples.includes(d)) try { await Store.put(d); toast('保存しました'); } catch { toast('保存できませんでした'); }
+};
 const NAME = s => s.k === 'lift' ? s.n || 'リフト(名称不明)' : s.k === 'hike' ? '登り' : `滑走 ${s.no || ''}`;
 function openDay(id) {
   const d = days.concat(samples).find(x => x.id === id); if (!d) { location.hash = 'log'; return; }
   if (cur !== d) sel = null; cur = d; A = Engine.analyze(d.pts, R.lifts, d); pause();
   const t = new Date(d.t0); $('dayTitle').textContent = `${t.getMonth() + 1}月${t.getDate()}日(${WD[t.getDay()]})`; $('dayTag').textContent = d.demo ? 'サンプル' : ''; $('memo').value = d.memo || '';
   if (!mapDay) { mapDay = makeMap('mapDay'); mark = me(); } mapDay.invalidateSize(); renderDay();
+  $('wxForm').hidden = true; renderWx(); if (!d.wx && !d.wxErr) loadWx(d);
 }
 function renderDay() {
   const s = A.sum, rest = Math.max(0, s.tAll - s.tRun - s.tLift);
@@ -368,7 +437,7 @@ $('res').onclick = () => $('fBak').click();
 $('fBak').onchange = async e => {
   try {
     const j = JSON.parse(await e.target.files[0].text()); if (j.app !== 'goryu-log' || !Array.isArray(j.days)) throw 0;
-    let n = 0; for (const d of j.days) if (Array.isArray(d.pts) && !days.some(x => x.id === String(d.id))) { if (await store(d.pts, { memo: String(d.memo || ''), ex: Array.isArray(d.ex) ? d.ex : [], off: +d.off || 0, ...(d.demo ? { demo: 1 } : {}) })) n++; }
+    let n = 0; for (const d of j.days) if (Array.isArray(d.pts) && !days.some(x => x.id === String(d.id))) { if (await store(d.pts, { memo: String(d.memo || ''), ex: Array.isArray(d.ex) ? d.ex : [], off: +d.off || 0, wm: cleanWm(d.wm), wx: cleanWx(d.wx), ...(d.demo ? { demo: 1 } : {}) }, true)) n++; }
     toast(n ? `${n}日分を戻しました` : '新しい記録はありませんでした');
   } catch { toast('このアプリのバックアップではないようです'); } e.target.value = '';
 };
