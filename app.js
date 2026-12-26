@@ -1,0 +1,404 @@
+{
+const $ = id => document.getElementById(id), R = RESORTS.goryu;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const kmh = v => (v * 3.6).toFixed(1), km = m => (m / 1000).toFixed(m < 99950 ? 1 : 0), int = v => Math.round(v).toLocaleString('ja-JP');
+const p2 = v => String(v).padStart(2, '0');
+const hm = t => { const d = new Date(t); return d.getHours() + ':' + p2(d.getMinutes()); };
+const dur = s => { s = Math.round(s); const h = s / 3600 | 0, m = (s % 3600) / 60 | 0; return h ? `${h}時間${m}分` : m ? `${m}分${s < 600 ? p2(s % 60) + '秒' : ''}` : `${s}秒`; };
+const WD = '日月火水木金土', ymd = t => { const d = new Date(t); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+const LS = { get(k, d) { try { return JSON.parse(localStorage.getItem('goryu.' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('goryu.' + k, JSON.stringify(v)); } catch { } } };
+// Claude上のお試し表示(iframe内)では位置情報と地図タイルが使えない
+const TRIAL = self !== top || !!window.claude || !('geolocation' in navigator);
+const set = Object.assign({ layer: 'pale', off: /Android/i.test(navigator.userAgent) ? -40 : 0 }, LS.get('set', {}));
+
+// ---------------- 保存 (IndexedDB。使えないときはメモリ)
+const Store = (() => {
+  const mem = { days: new Map(), live: [] }; let db = null;
+  const ready = new Promise(ok => {
+    try {
+      const q = indexedDB.open('goryu-log', 1);
+      q.onupgradeneeded = () => { q.result.createObjectStore('days', { keyPath: 'id' }); q.result.createObjectStore('live', { autoIncrement: true }); };
+      q.onsuccess = () => { db = q.result; ok(); }; q.onerror = q.onblocked = () => ok();
+    } catch { ok(); }
+  });
+  const tx = (s, mode, f) => ready.then(() => new Promise((ok, ng) => { const t = db.transaction(s, mode), r = f(t.objectStore(s)); t.oncomplete = () => ok(r && r.result); t.onerror = t.onabort = () => ng(t.error); }));
+  return {
+    ready, get persistent() { return !!db; },
+    async all() { await ready; return db ? tx('days', 'readonly', s => s.getAll()) : [...mem.days.values()]; },
+    async put(d) { await ready; if (db) await tx('days', 'readwrite', s => s.put(d)); else mem.days.set(d.id, d); },
+    async del(id) { await ready; if (db) await tx('days', 'readwrite', s => s.delete(id)); else mem.days.delete(id); },
+    async liveAdd(c) { await ready; if (db) await tx('live', 'readwrite', s => s.add(c)); else mem.live.push(c); },
+    async live() { await ready; return (db ? await tx('live', 'readonly', s => s.getAll()) : mem.live).flat(); },
+    async liveClear() { await ready; if (db) await tx('live', 'readwrite', s => s.clear()); else mem.live = []; },
+  };
+})();
+let days = [], samples = [], pistes = [];
+const shown = () => days.length ? days : samples;
+
+// ---------------- 小さな部品
+let tt; function toast(msg, act, fn) {
+  const t = $('toast'); t.textContent = msg; clearTimeout(tt);
+  if (act) { const b = document.createElement('button'); b.textContent = act; b.onclick = () => { t.hidden = true; fn(); }; t.append(b); }
+  t.hidden = false; tt = setTimeout(() => t.hidden = true, act ? 7000 : 3500);
+}
+function ask(t, p, y, n = 'やめる') {
+  return new Promise(ok => { $('dlgT').textContent = t; $('dlgP').textContent = p; $('dlgY').textContent = y; $('dlgN').textContent = n; let r = null; $('dlgY').onclick = () => { r = true; $('dlg').close(); }; $('dlgN').onclick = () => { r = false; $('dlg').close(); }; $('dlg').onclose = () => ok(r); $('dlg').showModal(); });
+}
+async function save(name, text, type) {
+  const blob = new Blob([text], { type });
+  if (window.claude && claude.use) {
+    const d = await claude.use('downloads'); if (!d) return toast('この画面では書き出せません');
+    try { await d.save({ filename: name, data: blob }); } catch { toast('書き出しを中止しました'); } return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000);
+}
+
+// ---------------- 地図
+const css = v => { const e = document.createElement('i'); e.style.color = `var(${v})`; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
+const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches; };
+const TILE = { pale: ['https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', 18], photo: ['https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', 18] };
+const maps = [];
+function makeMap(id) {
+  const m = L.map(id, { preferCanvas: true, zoomControl: false, zoomSnap: .25, attributionControl: true });
+  m.attributionControl.setPrefix(false).addAttribution('© OpenStreetMap contributors');
+  L.control.zoom({ position: 'topright' }).addTo(m);
+  m.fitBounds(R.bounds); m.base = L.layerGroup().addTo(m); m.track = L.layerGroup().addTo(m); maps.push(m); drawBase(m); return m;
+}
+function drawBase(m) {
+  if (m.tile) { m.tile.remove(); m.tile = null; }
+  if (!TRIAL && TILE[set.layer]) m.tile = L.tileLayer(TILE[set.layer][0], { maxNativeZoom: 18, maxZoom: 19, minZoom: 10, crossOrigin: 'anonymous', attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院</a>' }).addTo(m);
+  m.getContainer().classList.toggle('dk', isDark());
+  const lc = css('--lift'), pc = css('--line'), bg = css('--bg'); m.base.clearLayers();
+  for (const p of pistes) (p.area ? L.polygon : L.polyline)(p.g, { color: pc, weight: p.area ? 1 : 9, opacity: m.tile ? .75 : 1, fillOpacity: .5, interactive: false }).addTo(m.base);
+  for (const l of R.lifts) {
+    L.polyline([l.b, l.t], { color: bg, weight: 6, opacity: .9, interactive: false }).addTo(m.base);
+    L.polyline([l.b, l.t], { color: lc, weight: l.g ? 3.5 : 2.5 }).bindTooltip(l.n, { sticky: true, className: 'lt' }).addTo(m.base);
+    L.circleMarker(l.t, { radius: 3.5, color: lc, fillColor: bg, fillOpacity: 1, weight: 2, interactive: false }).addTo(m.base);
+  }
+  for (const [n, a, o] of R.areas) L.marker([a, o], { interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: `<span class="al">${esc(n)}</span>`, iconSize: [0, 0] }) }).addTo(m.base);
+}
+const redraw = () => { maps.forEach(drawBase); if (cur) drawProfile(); };
+const me = () => L.marker(R.center, { interactive: false, keyboard: false, zIndexOffset: 900, icon: L.divIcon({ className: 'me', iconSize: [20, 20] }) });
+const RAMP = ['#f2a516', '#ee7118', '#dd3a1c', '#b0123f', '#7a0f57', '#3f0c52'], bin = v => Math.min(5, v * 3.6 / 70 * 6 | 0);
+function drawTrack(g, a, only) {
+  g.clearLayers(); const { r, segs } = a; if (!r) return;
+  const bins = RAMP.map(() => []), lifts = [], all = [];
+  for (const s of segs) {
+    if (s.x || (only && s !== only)) continue;
+    if (s.k !== 'run') { const l = []; for (let i = s.a; i <= s.b; i += 3) l.push([r.LA[i], r.LO[i]]); lifts.push(l); continue; }
+    let c = -1, l; const w = []; for (let i = s.a; i <= s.b; i++) {
+      const q = [r.LA[i], r.LO[i]], b = bin(r.V[i]); w.push(q);
+      if (b !== c) { if (l) l.push(q); l = [q]; bins[b].push(l); c = b; } else l.push(q);
+    }
+    all.push(w);
+  }
+  L.polyline(lifts, { color: css('--lift'), weight: 3, dashArray: '2 7', interactive: false }).addTo(g);
+  const base = L.polyline(all, { color: '#fff', weight: 7, opacity: .95, interactive: false }).addTo(g);
+  bins.forEach((b, i) => b.length && L.polyline(b, { color: RAMP[i], weight: 4, interactive: false }).addTo(g));
+  return base.getBounds().isValid() ? base.getBounds() : null;
+}
+
+// ---------------- コース形状 (OpenStreetMap / Overpass)。取れたら端末に保存する
+async function loadPistes(force) {
+  const c = LS.get('pistes', null);
+  if (c) { pistes = c.p; if (!force && Date.now() - c.t < 60 * 864e5) return true; }
+  if (TRIAL) return false;
+  const q = encodeURIComponent(`[out:json][timeout:20][maxsize:16000000];way["piste:type"="downhill"](${R.pisteBox.join(',')});out tags geom;`);
+  for (const h of ['https://overpass-api.de', 'https://overpass.private.coffee', 'https://overpass.kumi.systems']) {
+    try {
+      const res = await fetch(`${h}/api/interpreter?data=${q}`, { signal: AbortSignal.timeout(25000) }); if (!res.ok) continue;
+      const p = (await res.json()).elements.filter(e => e.geometry && e.geometry.length > 1).map(e => {
+        const g = e.geometry.map(x => [+x.lat.toFixed(5), +x.lon.toFixed(5)]), a = g.map(x => x[0]), o = g.map(x => x[1]), t = e.tags || {};
+        return { n: t['name:ja'] || t.name || t['piste:name'] || null, g, area: t.area === 'yes' || (g.length > 3 && g[0].join() === g[g.length - 1].join()), box: [Math.min(...a), Math.min(...o), Math.max(...a), Math.max(...o)] };
+      });
+      if (!p.length) continue;
+      pistes = p; LS.set('pistes', { t: Date.now(), p }); redraw(); if (cur) renderSegs(); return true;
+    } catch { }
+  }
+  return !!c;
+}
+
+// ---------------- 記録
+let mapRec, dot, rec = null; // rec: {pts, buf, t0, a, watch, sim}
+let wake = null;
+async function keepAwake() { try { wake = await navigator.wakeLock.request('screen'); return true; } catch { return false; } }
+document.addEventListener('visibilitychange', () => {
+  if (!rec || rec.sim) return;
+  if (document.hidden) { rec.hid = Date.now(); flush(); }
+  else { keepAwake(); const s = rec.hid ? (Date.now() - rec.hid) / 1000 : 0; if (s > 20) toast(`画面が消えていた${dur(s)}は、前後の位置からつなぎます`); }
+});
+addEventListener('beforeunload', e => { if (rec && !rec.sim) { flush(); e.preventDefault(); } });
+async function flush() { if (!rec || rec.sim || !rec.buf.length) return; const b = rec.buf; rec.buf = []; try { await Store.liveAdd(b); } catch { if (rec) rec.buf = b.concat(rec.buf); } }
+
+function begin(old) {
+  rec = { pts: old || [], buf: [], t0: old ? old[0][0] : Date.now(), a: null, sim: null };
+  $('start').hidden = $('recNote').hidden = true; $('liveBox').hidden = false; $('recSub').textContent = hm(rec.t0) + 'から記録中';
+  $('vNow').textContent = '0'; $('now').textContent = 'GPSを待っています'; $('mapRec').style.height = '34vh'; mapRec.invalidateSize(); tick();
+}
+async function start(old) {
+  if (rec) return;
+  if (TRIAL) return simulate();
+  begin(old);
+  if (!await keepAwake()) toast('このブラウザは画面を点けたままにできません。端末の自動消灯を「なし」にしてください');
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
+  rec.watch = navigator.geolocation.watchPosition(p => {
+    const c = p.coords; push([Math.round(p.timestamp), +c.latitude.toFixed(6), +c.longitude.toFixed(6), c.altitude == null ? null : +c.altitude.toFixed(1), Math.round(c.accuracy), c.speed == null ? null : +c.speed.toFixed(2)]);
+  }, e => {
+    $('gps').textContent = 'GPS なし';
+    $('now').textContent = e.code === 1 ? '位置情報が許可されていません。ブラウザの設定で許可してください' : 'GPSを受信できません。空の見える場所で待ってください';
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  rec.iv = setInterval(tick, 4000); rec.iv2 = setInterval(flush, 10000);
+}
+let follow = true;
+function push(p) {
+  const l = rec.pts[rec.pts.length - 1]; if (l && p[0] <= l[0]) return;
+  rec.pts.push(p); rec.buf.push(p); rec.last = Date.now();
+  const v = p[4] > 50 ? null : p[5] != null ? p[5] : l && p[0] - l[0] < 15000 ? Engine.dist(l, p) / ((p[0] - l[0]) / 1000) : 0;
+  $('vNow').textContent = v == null ? '–' : Math.round((v < .5 ? 0 : v) * 3.6);
+  $('gps').textContent = rec.sim ? '模擬GPS' : `GPS ±${Math.round(p[4])}m`;
+  if (rec.pts.length === 1 || $('now').textContent.includes('GPS') || $('now').textContent.includes('位置情報')) tick();
+  dot.setLatLng([p[1], p[2]]).addTo(mapRec); if (follow && !$('rec').hidden) mapRec.setView([p[1], p[2]], Math.max(mapRec.getZoom(), 15), { animate: false });
+}
+function tick() {
+  if (!rec) return;
+  const a = rec.a = Engine.analyze(rec.pts, R.lifts, { off: rec.sim ? 0 : set.off }), s = a.sum, p = rec.pts[rec.pts.length - 1];
+  const ls = a.segs[a.segs.length - 1], act = ls && a.r && p[0] - ls.t1 < 14000 ? ls : null;
+  if (p) {
+    const far = Engine.dist(p, [0, ...R.center]) > 6000;
+    $('now').textContent = !rec.sim && Date.now() - rec.last > 20000 ? 'GPSの更新が止まっています' : act ? act.k === 'run' ? `滑走中 ${act.no || ''}本目` : act.k === 'lift' ? (act.n || 'リフト') + 'に乗車中' : '登り' : far ? '白馬五竜の外です(記録はできます)' : '待機中';
+  }
+  const z = a.r && a.r.has ? int(a.r.Z[a.r.n - 1]) : p && p[3] != null ? int(p[3] + (rec.sim ? 0 : set.off)) : '–';
+  $('liveTiles').innerHTML = [[s.runs, '滑走本数'], [int(s.vert) + 'm', '滑走標高差'], [km(s.dist) + 'km', '滑走距離'], [Math.round(s.max * 3.6), '最高 km/h'], [z === '–' ? z : z + 'm', '現在の標高'], [p ? dur((p[0] - rec.t0) / 1000).replace(/(\d分)\d+秒/, '$1') : '0分', '経過']].map(([v, l]) => `<div><b class="n">${v}</b><small>${l}</small></div>`).join('');
+  $('darkTxt').textContent = `${hm(p ? p[0] : Date.now())}  ${s.runs}本  ${km(s.dist)}km`;
+  if (a.r && !$('rec').hidden) drawTrack(mapRec.track, a);
+}
+async function stop() {
+  if (!rec) return;
+  if (!rec.sim && !await ask('記録を終了しますか？', 'ここまでの滑走を保存して、結果を表示します。', '終了して保存', '続ける')) return;
+  const r = rec; if (!r) return; await flush();
+  if (r.sim) cancelAnimationFrame(r.sim); else { navigator.geolocation.clearWatch(r.watch); clearInterval(r.iv); clearInterval(r.iv2); }
+  if (wake) { wake.release().catch(() => { }); wake = null; }
+  const ok = await store(r.pts, r.sim ? { demo: 1, off: 0, memo: '模擬GPSで作った記録' } : { off: set.off });
+  if (!ok && r.pts.length > 4) return;
+  rec = null; if (!r.sim) await Store.liveClear();
+  $('start').hidden = false; $('recNote').hidden = TRIAL; $('liveBox').hidden = true; $('recSub').textContent = 'スキー場のリフト位置を表示中'; $('gps').textContent = 'GPS 未使用';
+  $('mapRec').style.height = ''; mapRec.track.clearLayers(); dot.remove(); mapRec.invalidateSize(); mapRec.fitBounds(R.bounds);
+  if (ok) location.hash = 'day-' + ok.id; else toast('記録が短すぎるため保存しませんでした');
+}
+async function store(pts, ex) {
+  if (pts.length < 5) return null;
+  const d = { id: String(pts[0][0]), t0: pts[0][0], t1: pts[pts.length - 1][0], pts, memo: '', ex: [], off: 0, ...ex };
+  d.sum = Engine.analyze(pts, R.lifts, d).sum;
+  try { await Store.put(d); } catch { toast('端末に保存できませんでした。空き容量を確認してください'); return null; }
+  days = days.filter(x => x.id !== d.id).concat(d).sort((a, b) => b.t0 - a.t0); return d;
+}
+$('start').onclick = () => start(); $('stop').onclick = stop;
+
+// お試し: 模擬の滑走を約20倍速で流す
+const SIM = [['L', '五竜テレキャビン'], ['R', 'toA1'], ['L', 'アルプス第1ペア'], ['R', 'down'], ['L', 'とおみスカイフォー'], ['R', 'toomi']];
+function simulate() {
+  const src = Engine.sample(Date.now(), SIM, Date.now() % 9999 + 1, R.lifts); begin();
+  let i = 0, last = performance.now(), acc = 0, k = 0;
+  const f = t => {
+    if (!rec) return; acc += Math.min(200, t - last) / 1000 * 40; last = t;
+    while (acc >= 1 && i < src.length) { push(src[i++]); acc--; if (++k % 40 === 0) tick(); }
+    if (i >= src.length) { tick(); stop(); return; }
+    rec.sim = requestAnimationFrame(f);
+  };
+  rec.sim = requestAnimationFrame(f);
+}
+// ポケットモード: 真っ黒の画面で誤タッチを防ぐ。1.2秒の長押しで解除
+$('lock').onclick = () => { $('dark').hidden = false; document.documentElement.requestFullscreen?.().catch(() => { }); };
+{
+  let h, bar = $('hold').firstChild;
+  const off = () => { clearTimeout(h); bar.style.transition = ''; bar.style.width = '0'; };
+  $('dark').onpointerdown = e => { e.preventDefault(); bar.style.transition = 'width 1.2s linear'; bar.style.width = '100%'; clearTimeout(h); h = setTimeout(() => { off(); $('dark').hidden = true; if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); }, 1200); };
+  $('dark').onpointerup = $('dark').onpointercancel = off; $('dark').oncontextmenu = e => e.preventDefault();
+}
+
+// ---------------- ログ一覧
+function renderLog() {
+  const D = shown(), demo = D === samples;
+  $('logNote').textContent = demo && D.length ? '表示中はサンプル(架空の滑走)です。最初の記録を保存すると消えます。' : '';
+  $('list').innerHTML = D.length ? D.map(d => {
+    const t = new Date(d.t0), s = d.sum;
+    return `<button class="day" data-id="${esc(d.id)}"><span class="d">${t.getMonth() + 1}/${t.getDate()}<small>${t.getFullYear()} ${WD[t.getDay()]}</small></span><span><strong>${s.runs}本 ・ ${km(s.dist)}km</strong><span class="m">最高 ${kmh(s.max)}km/h ・ ${hm(d.t0)}–${hm(d.t1)}${d.demo && !demo ? ' ・ 模擬' : ''}</span></span><span class="v">${int(s.vert)}<small>m</small></span></button>`;
+  }).join('') : `<div class="empty"><h2>まだ記録がありません</h2><p class="mute">ゲレンデで「記録を始める」を押すと、ここに1日ずつ残ります。</p><button class="btn" id="showS">サンプルを見る</button></div>`;
+  if ($('showS')) $('showS').onclick = () => { makeSamples(); renderLog(); };
+}
+$('list').onclick = e => { const b = e.target.closest('.day'); if (b) location.hash = 'day-' + b.dataset.id; };
+function makeSamples() {
+  if (samples.length) return;
+  const at = (n, h, m) => { const d = new Date(); d.setDate(d.getDate() - n); d.setHours(h, m, 0, 0); return d.getTime(); };
+  const G = ['L', '五竜テレキャビン'], A1 = ['L', 'アルプス第1ペア'], A3 = ['L', 'アルプス第3ペア'], A4 = ['L', 'アルプス第4ペア'], S4 = ['L', 'とおみスカイフォー'], P = ['R', 'pano'], g = ['R', 'gp'], T = ['R', 'toomi'];
+  const plans = [
+    [at(1, 8, 42), 11, [G, ['R', 'toA1'], A1, P, A1, ['R', 'pano', 1.15], A1, ['R', 'pano', 1.05], A1, ['R', 'down'], S4, T, S4, ['R', 'toomi', 1.2], ['R', 'toGon', .5], ['W', 2700], G, ['R', 'toGp'], A3, g, A4, ['R', 'al4', 1.1], A3, ['R', 'gp', 1.2], A3, g, ['R', 'low', 1.05]]],
+    [at(7, 9, 15), 29, [S4, T, S4, ['R', 'toomi', 1.15], ['R', 'toGon', .5], G, ['R', 'toGp'], A4, ['R', 'al4'], A3, g, A3, ['R', 'gp', 1.1], ['R', 'low', .9]]],
+    [at(14, 10, 5), 53, [S4, ['R', 'toomi', .8], S4, ['R', 'toomi', .85], S4, T, ['R', 'toGon', .5], G, ['R', 'toA1'], A1, ['R', 'pano', .9], A1, ['R', 'down', .85]]],
+  ];
+  samples = plans.map(([t, s, pl], i) => { const pts = Engine.sample(t, pl, s, R.lifts); return { id: 's' + i, demo: 1, t0: t, t1: pts[pts.length - 1][0], pts, memo: i ? '' : '晴れ。朝いちのパノラマが気持ちよかった。', ex: [], off: 0, sum: Engine.analyze(pts, R.lifts).sum }; });
+}
+
+// ---------------- 1日の詳細
+let mapDay, mark, cur = null, A = null, sel = null, pos = 0, playing = 0, seq = [];
+const NAME = s => s.k === 'lift' ? s.n || 'リフト(名称不明)' : s.k === 'hike' ? '登り' : `滑走 ${s.no || ''}`;
+function openDay(id) {
+  const d = days.concat(samples).find(x => x.id === id); if (!d) { location.hash = 'log'; return; }
+  if (cur !== d) sel = null; cur = d; A = Engine.analyze(d.pts, R.lifts, d); pause();
+  const t = new Date(d.t0); $('dayTitle').textContent = `${t.getMonth() + 1}月${t.getDate()}日(${WD[t.getDay()]})`; $('dayTag').textContent = d.demo ? 'サンプル' : ''; $('memo').value = d.memo || '';
+  if (!mapDay) { mapDay = makeMap('mapDay'); mark = me(); } mapDay.invalidateSize(); renderDay();
+}
+function renderDay() {
+  const s = A.sum, rest = Math.max(0, s.tAll - s.tRun - s.tLift);
+  $('dayBig').innerHTML = big([[s.runs, '本', '滑走本数'], [km(s.dist), 'km', '滑走距離'], [int(s.vert), 'm', '滑走標高差'], [kmh(s.max), 'km/h', '最高速度'], [kmh(s.tRun ? s.dist / s.tRun : 0), 'km/h', '平均速度'], [km(s.best), 'km', '最長の1本'], [s.hi == null ? '–' : int(s.hi), 'm', '最高地点'], [Object.values(s.lifts).reduce((a, b) => a + b, 0), '回', 'リフト']]);
+  const sh = [[s.tRun, 'var(--red)', '滑走'], [s.tLift, 'var(--lift)', 'リフト'], [rest, 'var(--line)', '待ち・休憩']], T = s.tAll || 1;
+  $('share').innerHTML = sh.map(x => `<i style="width:${x[0] / T * 100}%;background:${x[1]}"></i>`).join('');
+  $('shareKey').innerHTML = sh.map(x => `<span><b style="color:${x[2] === '待ち・休憩' ? 'var(--mute)' : x[1] === 'var(--red)' ? 'var(--redt)' : x[1]}">${x[2]}</b> ${dur(x[0])}</span>`).join('');
+  renderSegs(); focusSeg(true);
+}
+const big = a => a.map(([v, u, l]) => `<div><b class="n">${v}<small> ${u}</small></b><span>${l}</span></div>`).join('');
+function renderSegs() {
+  const mx = Math.max(1, ...A.segs.filter(s => s.k === 'run').map(s => s.max));
+  $('segs').innerHTML = A.segs.map((s, i) => {
+    const on = sel === s.t0, run = s.k === 'run', c = run && pistes.length ? Engine.courses(A.r, s, pistes) : [];
+    return `<div class="s ${s.k}${on ? ' on' : ''}${s.x ? ' x' : ''}"><b>${run ? s.no || '–' : '↑'}</b><button class="o" data-i="${i}" aria-expanded="${on}"><span class="t"><span>${esc(run ? c.join(' → ') || `${hm(s.t0)} の滑走` : NAME(s))}</span><span class="n">${run ? kmh(s.max) + ' km/h' : dur(s.dur)}</span></span><span class="q">${run ? `${s.dist < 1000 ? int(s.dist) + 'm' : km(s.dist) + 'km'} ・ 標高差 ${int(Math.abs(s.dz))}m ・ ${dur(s.dur)}` : `${hm(s.t0)} ・ ${int(s.dz)}m上昇`}${s.est ? ' ・ 一部推定' : ''}${s.x ? ' ・ 集計外' : ''}</span>${run ? `<i style="width:${s.max / mx * 100}%"></i>` : ''}</button>${on ? `<div class="more">${run ? `<div><b class="n">${kmh(s.avg)}</b>平均 km/h</div><div><b class="n">${s.deg.toFixed(0)}°</b>平均斜度</div>` : `<div><b class="n">${int(s.dist)}m</b>乗車距離</div>`}<div><b class="n">${Math.round(s.hi)}→${Math.round(s.lo)}</b>${run ? '標高 m' : '上→下 m'}</div><button class="btn quiet" data-x="${i}">${s.x ? '集計に戻す' : '集計から外す'}</button></div>` : ''}</div>`;
+  }).join('') || '<p class="mute">滑走とリフトを検出できませんでした。記録が短いか、GPSの精度が足りない可能性があります。</p>';
+}
+$('segs').onclick = async e => {
+  const x = e.target.closest('[data-x]'), o = e.target.closest('[data-i]');
+  if (x) {
+    const s = A.segs[x.dataset.x]; cur.ex = s.x ? cur.ex.filter(t => Math.abs(t - s.t0) >= 20000) : [...(cur.ex || []), s.t0];
+    A = Engine.analyze(cur.pts, R.lifts, cur); cur.sum = A.sum; if (!samples.includes(cur)) await Store.put(cur).catch(() => toast('保存できませんでした')); renderDay();
+  } else if (o) { const s = A.segs[o.dataset.i]; sel = sel === s.t0 ? null : s.t0; pause(); renderSegs(); focusSeg(true); if (sel) $('mapDay').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+};
+// リプレイの対象: 選んだ1本、または1日の全区間(待ち時間は飛ばす)
+function focusSeg(fit) {
+  const s = A.segs.find(x => x.t0 === sel); seq = [];
+  for (const g of s ? [s] : A.segs) if (!g.x || s) for (let i = g.a; i <= g.b; i++) seq.push([i, g]);
+  const b = drawTrack(mapDay.track, A, s); pos = 0;
+  if (fit) { const c = b || (s ? L.latLngBounds([[A.r.LA[s.a], A.r.LO[s.a]], [A.r.LA[s.b], A.r.LO[s.b]]]) : null); mapDay.fitBounds(c || R.bounds, { padding: [22, 22], maxZoom: 17, animate: false }); }
+  $('play').disabled = !seq.length; drawProfile(); seek(0);
+}
+let px = null;
+function drawProfile() {
+  const el = $('prof'), w = el.clientWidth || 340, h = 110; el.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  if (!seq.length || !A.r.has) { el.innerHTML = `<text x="0" y="60" fill="var(--mute)" font-size="14">${seq.length ? '標高データがありません' : ''}</text>`; px = null; return; }
+  const Z = A.r.Z; let lo = 1e9, hi = -1e9; for (const [i] of seq) { lo = Math.min(lo, Z[i]); hi = Math.max(hi, Z[i]); }
+  if (hi - lo < 40) hi = lo + 40; const y = z => 20 + (hi - z) / (hi - lo) * (h - 34), n = seq.length, step = Math.max(1, n / w * 1.2 | 0); px = k => k / Math.max(1, n - 1) * w;
+  let out = '', k = 0;
+  while (k < n) { const g = seq[k][1]; let e = k; while (e < n - 1 && seq[e + 1][1] === g) e++; let d = `M${px(k).toFixed(1)} ${h}`; for (let i = k; i < e; i += step) d += `L${px(i).toFixed(1)} ${y(Z[seq[i][0]]).toFixed(1)}`; d += `L${px(e).toFixed(1)} ${y(Z[seq[e][0]]).toFixed(1)}L${px(e).toFixed(1)} ${h}Z`; out += `<path d="${d}" fill="${g.k === 'run' ? 'var(--red)' : 'var(--lift)'}" opacity="${g.k === 'run' ? 1 : .38}"/>`; k = e + 1; }
+  el.innerHTML = out + `<text x="0" y="13" font-size="13" fill="var(--mute)">標高 ${int(lo)}–${int(hi)}m</text><line id="cur" y1="18" y2="${h}" stroke="var(--ink)" stroke-width="2"/>`;
+}
+function seek(p) {
+  if (!seq.length) { $('read').textContent = ''; mark.remove(); return; }
+  pos = Math.max(0, Math.min(1, p)); const k = Math.round(pos * (seq.length - 1)), [i, g] = seq[k], r = A.r;
+  mark.setLatLng([r.LA[i], r.LO[i]]).addTo(mapDay); $('seek').value = pos * 1000; const c = $('cur'); if (c && px) { c.setAttribute('x1', px(k)); c.setAttribute('x2', px(k)); }
+  $('read').innerHTML = `${esc(NAME(g))}<br><b class="n">${hm(r.T[i])}</b> ・ <b class="n">${kmh(r.V[i])}</b> km/h${r.has ? ` ・ <b class="n">${int(r.Z[i])}</b> m` : ''}`;
+}
+const PLAY = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l14 8-14 8z"/></svg>', PAUSE = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+function pause() { cancelAnimationFrame(playing); playing = 0; $('play').innerHTML = PLAY; $('play').setAttribute('aria-label', 'リプレイを再生'); }
+$('play').onclick = () => {
+  if (playing) return pause(); if (pos >= 1) seek(0); $('play').innerHTML = PAUSE; $('play').setAttribute('aria-label', '一時停止');
+  const total = sel ? Math.max(6, Math.min(20, seq.length / 8)) : Math.max(20, Math.min(90, A.segs.length * 3)); let last = performance.now();
+  const f = t => { seek(pos + (t - last) / 1000 / total); last = t; if (!mapDay.getBounds().pad(-.1).contains(mark.getLatLng())) mapDay.panTo(mark.getLatLng(), { animate: false }); if (pos >= 1) pause(); else playing = requestAnimationFrame(f); };
+  playing = requestAnimationFrame(f);
+};
+$('seek').oninput = e => { pause(); seek(e.target.value / 1000); };
+{ const m = e => { const b = $('prof').getBoundingClientRect(); pause(); seek((e.clientX - b.left) / b.width); }; $('prof').onpointerdown = e => { $('prof').setPointerCapture(e.pointerId); m(e); }; $('prof').onpointermove = e => { if (e.buttons) m(e); }; }
+$('back').onclick = () => location.hash = 'log';
+$('memo').onchange = async e => { cur.memo = e.target.value; if (!samples.includes(cur)) await Store.put(cur).catch(() => toast('保存できませんでした')); };
+$('del').onclick = async () => {
+  const d = cur; if (samples.includes(d)) return toast('サンプルは、最初の記録を保存すると消えます');
+  if (!await ask('この日を削除しますか？', '滑走データとメモを端末から消します。', '削除する')) return;
+  await Store.del(d.id); days = days.filter(x => x !== d); cur = null; location.hash = 'log'; toast('削除しました', '元に戻す', async () => { await Store.put(d); days = days.concat(d).sort((a, b) => b.t0 - a.t0); renderLog(); });
+};
+
+// ---------------- GPX・バックアップ
+$('gpx').onclick = () => {
+  const d = cur, o = d.off || 0;
+  save(`goryu-${ymd(d.t0)}.gpx`, `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Goryu Log" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>白馬五竜 ${ymd(d.t0)}</name><trkseg>\n` + d.pts.map(p => `<trkpt lat="${p[1]}" lon="${p[2]}">${p[3] == null ? '' : `<ele>${(p[3] + o).toFixed(1)}</ele>`}<time>${new Date(p[0]).toISOString()}</time></trkpt>`).join('\n') + '\n</trkseg></trk></gpx>', 'application/gpx+xml');
+};
+$('imp1').onclick = $('imp2').onclick = () => $('fGpx').click();
+$('fGpx').onchange = async e => {
+  let n = 0, last = null;
+  for (const f of e.target.files) {
+    const x = new DOMParser().parseFromString(await f.text(), 'application/xml'), by = {};
+    for (const t of x.getElementsByTagNameNS('*', 'trkpt')) {
+      const tm = Date.parse(t.getElementsByTagNameNS('*', 'time')[0]?.textContent), la = +t.getAttribute('lat'), lo = +t.getAttribute('lon'), el = parseFloat(t.getElementsByTagNameNS('*', 'ele')[0]?.textContent), sp = parseFloat(t.getElementsByTagNameNS('*', 'speed')[0]?.textContent);
+      if (tm && la && lo) (by[ymd(tm)] ||= []).push([tm, la, lo, isNaN(el) ? null : el, null, isNaN(sp) ? null : sp]);
+    }
+    for (const p of Object.values(by)) { const d = await store(p.sort((a, b) => a[0] - b[0]), { memo: f.name }); if (d) { n++; last = d; } }
+  }
+  e.target.value = ''; if (last) { location.hash = 'day-' + last.id; toast(`${n}日分を読み込みました`); } else toast('時刻付きの軌跡が見つかりませんでした');
+};
+$('bak').onclick = () => days.length ? save(`goryu-backup-${ymd(Date.now())}.json`, JSON.stringify({ app: 'goryu-log', v: 1, days }), 'application/json') : toast('書き出す記録がまだありません');
+$('res').onclick = () => $('fBak').click();
+$('fBak').onchange = async e => {
+  try {
+    const j = JSON.parse(await e.target.files[0].text()); if (j.app !== 'goryu-log' || !Array.isArray(j.days)) throw 0;
+    let n = 0; for (const d of j.days) if (Array.isArray(d.pts) && !days.some(x => x.id === String(d.id))) { if (await store(d.pts, { memo: String(d.memo || ''), ex: Array.isArray(d.ex) ? d.ex : [], off: +d.off || 0, ...(d.demo ? { demo: 1 } : {}) })) n++; }
+    toast(n ? `${n}日分を戻しました` : '新しい記録はありませんでした');
+  } catch { toast('このアプリのバックアップではないようです'); } e.target.value = '';
+};
+
+// ---------------- シーズン
+const seasonOf = t => { const d = new Date(t), y = d.getFullYear() - (d.getMonth() < 6 ? 1 : 0); return `${y}-${p2((y + 1) % 100)}`; };
+let season = null;
+function renderSeason() {
+  const D = shown(), keys = [...new Set(D.map(d => seasonOf(d.t0)))]; if (!keys.length) keys.push(seasonOf(Date.now())); if (!keys.includes(season)) season = keys[0];
+  $('selSeason').innerHTML = keys.map(k => `<option${k === season ? ' selected' : ''}>${k}</option>`).join('');
+  const S = D.filter(d => seasonOf(d.t0) === season), sum = k => S.reduce((a, d) => a + d.sum[k], 0), max = k => S.reduce((a, d) => Math.max(a, d.sum[k]), 0), vert = sum('vert'), nd = new Set(S.map(d => ymd(d.t0))).size;
+  $('seaVert').innerHTML = `${int(vert)}<small> m</small>`; $('seaCap').textContent = S.length ? `滑った標高差の合計。富士山 約${(vert / 3776).toFixed(1)}個分` : '記録すると、滑った標高差がここに積み上がります';
+  $('seaBig').innerHTML = big([[nd, '日', '滑走日数'], [sum('runs'), '本', '滑走本数'], [km(sum('dist')), 'km', '滑走距離'], [kmh(max('max')), 'km/h', '最高速度'], [km(max('best')), 'km', '最長の1本'], [(sum('tRun') / 3600).toFixed(1), '時間', '滑走時間'], [nd ? int(vert / nd) : 0, 'm', '1日平均の標高差'], [S.length ? Math.max(...S.map(d => d.sum.runs)) : 0, '本', '1日の最多本数']]);
+  const m = Math.max(1, max('vert')); $('seaDays').innerHTML = [...S].reverse().map(d => { const t = new Date(d.t0); return `<div><span>${t.getMonth() + 1}月${t.getDate()}日(${WD[t.getDay()]})</span><i style="width:${d.sum.vert / m * 100}%"></i><span class="n">${int(d.sum.vert)}m</span></div>`; }).join('') || '<p class="mute">まだ記録がありません</p>';
+  const lf = {}; S.forEach(d => Object.entries(d.sum.lifts).forEach(([k, v]) => lf[k] = (lf[k] || 0) + v)); const e = Object.entries(lf).sort((a, b) => b[1] - a[1]);
+  $('seaLifts').innerHTML = e.map(([k, v]) => `<div><span>${esc(k)}</span><i style="width:${v / e[0][1] * 100}%"></i><span class="n">${v}回</span></div>`).join('') || '<p class="mute">まだ記録がありません</p>';
+  $('seaNote').textContent = D === samples && D.length ? 'サンプル(架空の滑走)の集計です。' : '';
+}
+$('selSeason').onchange = e => { season = e.target.value; renderSeason(); };
+
+// ---------------- 設定
+$('layer').value = set.layer; $('off').value = set.off;
+$('layer').onchange = e => { set.layer = e.target.value; LS.set('set', set); redraw(); };
+$('off').onchange = e => { set.off = Math.max(-200, Math.min(200, +e.target.value || 0)); e.target.value = set.off; LS.set('set', set); };
+$('prep').onclick = async () => {
+  if (TRIAL) return toast('お試し版では地図を保存できません');
+  const [[s, w], [n, e]] = R.bounds, tx = (o, z) => Math.floor((o + 180) / 360 * 2 ** z), ty = (a, z) => { const r = a * Math.PI / 180; return Math.floor((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * 2 ** z); };
+  const k = TILE[set.layer] ? set.layer : 'pale', u = []; for (const z of [14, 15, 16]) for (let x = tx(w, z); x <= tx(e, z); x++) for (let y = ty(n, z); y <= ty(s, z); y++) u.push(TILE[k][0].replace('{z}', z).replace('{x}', x).replace('{y}', y));
+  $('prep').disabled = true; let ok = 0, i = 0;
+  const work = async () => { while (i < u.length) { try { if ((await fetch(u[i++], { mode: 'cors' })).ok) ok++; } catch { } $('prep').textContent = `保存中 ${Math.min(i, u.length)}/${u.length}`; } };
+  await Promise.all([work(), work(), work()]); const p = await loadPistes(true);
+  $('prep').disabled = false; $('prep').textContent = 'ゲレンデの地図を保存';
+  $('offNote').textContent = `地図 ${ok}/${u.length}枚${navigator.serviceWorker?.controller ? 'を保存しました。' : 'を取得しましたが、オフライン機能がまだ有効ではありません。ページを開き直してもう一度押してください。'}${p ? 'コース形状も保存済みです。' : 'コース形状は取得できませんでした。時間をおいて再度お試しください(記録には影響しません)。'}`;
+};
+
+// ---------------- 画面の切り替え
+function route() {
+  const h = location.hash.slice(1), v = h.startsWith('day-') ? 'day' : ['rec', 'log', 'season', 'data'].includes(h) ? h : TRIAL ? 'day' : 'rec';
+  for (const s of ['rec', 'log', 'day', 'season', 'data']) $(s).hidden = s !== v;
+  document.querySelectorAll('nav a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + (v === 'day' ? 'log' : v)));
+  pause(); scrollTo(0, 0);
+  if (v === 'rec') { if (!mapRec) { mapRec = makeMap('mapRec'); dot = me(); mapRec.on('dragstart', () => { follow = false; clearTimeout(mapRec.ft); mapRec.ft = setTimeout(() => follow = true, 15000); }); } mapRec.invalidateSize(); if (!rec) mapRec.fitBounds(R.bounds, { animate: false }); else tick(); }
+  if (v === 'log') renderLog(); if (v === 'season') renderSeason();
+  if (v === 'day') openDay(h.startsWith('day-') ? h.slice(4) : shown()[0].id);
+}
+(async () => {
+  if (TRIAL) { $('trialBox').hidden = false; $('recNote').hidden = true; $('start').textContent = '模擬の滑走で試す'; $('layerNote').textContent = 'お試し版では背景地図を表示できません。リフトの位置だけを表示します。'; }
+  try { days = (await Store.all()).sort((a, b) => b.t0 - a.t0); } catch { }
+  for (const d of days) if (!d.sum || d.sum.ver !== Engine.VER) { d.sum = Engine.analyze(d.pts, R.lifts, d).sum; Store.put(d).catch(() => { }); }
+  if (TRIAL || !days.length && /^#day-s\d/.test(location.hash)) makeSamples();
+  const c = LS.get('pistes', null); if (c) pistes = c.p;
+  addEventListener('hashchange', route); route();
+  new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', redraw);
+  const ro = new ResizeObserver(() => { if (cur && !$('day').hidden) { drawProfile(); seek(pos); } }); ro.observe($('prof'));
+  if (!TRIAL) {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+    const l = await Store.live().catch(() => []);
+    if (l.length > 4) {
+      const go = await ask('途中の記録が残っています', `${hm(l[0][0])}から${hm(l[l.length - 1][0])}までの記録です。続きから再開できます。`, '再開する', '保存して終える');
+      if (go) { location.hash = 'rec'; route(); start(l); } else { const d = await store(l, { off: set.off }); if (d) { await Store.liveClear(); location.hash = 'day-' + d.id; } }
+    }
+    loadPistes();
+  }
+})();
+}

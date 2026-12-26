@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>五竜滑走ログ</title>
+<meta name="claude:search" content="白馬五竜スキー場の滑走記録アプリ。GPSで滑走とリフトを自動で分け、1本ごとの距離・標高差・最高速度を地図と標高グラフで見返し、リプレイやシーズン集計もできる。白地に朱色のスマホ向け画面。スキー・スノーボードのGPSトラッカー、滑走ログ、GPXビューア。">
+<meta name="theme-color" content="#c4301c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="leaflet.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191217);--ink:light-dark(#201419,#f7eef0);--mute:light-dark(#6d5c63,#b9a5ac);--line:light-dark(#e6dcdf,#3a2c33);--soft:light-dark(#f7f1f2,#251b21);--red:#c4301c;--redt:light-dark(#b92a17,#ff8a73);--lift:light-dark(#6a5a8c,#a897cf);--num:"Barlow Semi Condensed","Roboto Condensed",sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,"Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:clip}
+h1,h2,h3,p{margin:0}h1{font-size:32px;line-height:1.15}h2{font-size:20px;line-height:1.3}
+b.n,.n{font-family:var(--num);font-weight:600;font-variant-numeric:tabular-nums}
+button,select,input,textarea{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:3px solid var(--redt);outline-offset:2px}
+[hidden]{display:none!important}
+.btn{min-height:48px;padding:0 18px;border:1.5px solid var(--ink);border-radius:10px;background:none;font-weight:600}
+.btn.main{background:var(--red);border-color:var(--red);color:#fff}
+.btn.quiet{border-color:var(--line)}
+.wrap{max-width:880px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left))}
+.mute{color:var(--mute);font-size:14px}
+main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+#rec .top{background:var(--red);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 0 16px}
+#rec .top .wrap{display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
+#rec .top p{font-size:14px}
+.map{position:relative;background:var(--soft);z-index:0}
+#mapRec{height:46vh;min-height:260px}
+#start{display:block;width:100%;min-height:72px;margin:18px 0 12px;border:0;border-radius:14px;background:var(--red);color:#fff;font-size:22px;font-weight:700}
+.speed{display:flex;align-items:baseline;justify-content:center;gap:8px;padding:10px 0 0}
+.speed .n{font-size:clamp(108px,34vw,170px);line-height:.9;font-weight:700}
+.speed span{font-size:20px;color:var(--mute)}
+#now{text-align:center;font-weight:700;font-size:18px;color:var(--redt);min-height:28px}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0 14px;border-block:1px solid var(--line)}
+.tiles div{padding:10px 4px;text-align:center}.tiles div:nth-child(3n+2){border-inline:1px solid var(--line)}
+.tiles div:nth-child(n+4){border-top:1px solid var(--line)}
+.tiles .n{display:block;font-size:30px;line-height:1.1}.tiles small{font-size:13px;color:var(--mute)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.two .btn{min-height:60px}
+.note{background:var(--soft);border-radius:10px;padding:12px 14px;font-size:14px;margin:12px 0}
+</style>
+<section id="rec">
+  <div class="top"><div class="wrap"><div><h1 id="recTitle">白馬五竜</h1><p id="recSub">スキー場のリフト位置を表示中</p></div><p id="gps">GPS 未使用</p></div></div>
+  <div id="liveBox" class="wrap" hidden>
+    <div class="speed"><b class="n" id="vNow">0</b><span>km/h</span></div>
+    <p id="now">GPSを待っています</p>
+    <div class="tiles" id="liveTiles"></div>
+    <div class="two"><button class="btn" id="lock">ポケットモード</button><button class="btn main" id="stop">終了して保存</button></div>
+  </div>
+  <div class="map" id="mapRec"></div>
+  <div class="wrap">
+    <button id="start">記録を始める</button>
+    <div id="trialBox" class="note" hidden>この画面はお試し版です。ブラウザの制約で実際のGPSは使えないため、模擬の滑走を約40倍速で流します。</div>
+    <div id="recNote" class="note"><b>画面を消すと記録が止まります。</b> 記録中は画面を消さない設定になります。「ポケットモード」にすると、真っ黒の画面で誤タッチを防いだまま記録が続きます。操作や確認は、必ず止まってから行ってください。</div>
+  </div>
+</section>
+
+<style>
+.head{padding:calc(18px + env(safe-area-inset-top)) 0 10px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+#list button.day{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;width:100%;padding:14px 0;border:0;border-bottom:1px solid var(--line);background:none;text-align:start;align-items:center}
+.day .d{font-family:var(--num);font-size:28px;font-weight:700;line-height:1;color:var(--redt);width:84px;white-space:nowrap}
+.day .d small{display:block;font:13px/1.4 system-ui,sans-serif;color:var(--mute)}
+.day strong{display:block}.day .m{font-size:14px;color:var(--mute)}.day .v{font-family:var(--num);font-size:24px;font-weight:600;text-align:end}.day .v small{font-size:14px}
+.empty{padding:36px 0;text-align:center}.empty .btn{margin-top:14px}
+</style>
+<section id="log" hidden><div class="wrap">
+  <div class="head"><h1>滑走ログ</h1><button class="btn quiet" id="imp1">GPX読込</button></div>
+  <p class="mute" id="logNote"></p>
+  <div id="list"></div>
+</div></section>
+
+<style>
+#mapDay{height:44vh;min-height:280px}
+#day .bar{display:flex;align-items:center;gap:8px;padding-top:calc(6px + env(safe-area-inset-top));padding-bottom:6px}
+#day .bar .btn{border:0;padding:0 8px}
+#day .bar h2{flex:1}
+.key{position:absolute;z-index:500;right:8px;bottom:20px;background:var(--bg);border-radius:8px;padding:5px 8px;font-size:13px;line-height:1.3;width:132px;pointer-events:none}
+.key i{display:block;height:7px;border-radius:4px;background:linear-gradient(90deg,#f2a516,#ee7118,#dd3a1c,#b0123f,#7a0f57,#3f0c52)}
+.key span{display:flex;justify-content:space-between}
+.play{display:grid;grid-template-columns:52px minmax(0,1fr);gap:0 12px;align-items:center;padding:10px 0 4px}
+#play{width:52px;height:52px;border:0;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center}
+#read{font-size:15px}#read .n{font-size:19px}
+#prof{width:100%;height:110px;display:block;touch-action:none;cursor:pointer}
+#seek{width:100%;height:28px;margin:0;accent-color:var(--red)}
+.big{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 10px;padding:16px 0;border-block:1px solid var(--line);margin:8px 0 18px}
+.big .n{display:block;font-size:32px;line-height:1.1}.big .n small{font-size:15px;font-weight:500}.big span{font-size:13px;color:var(--mute)}
+@media(max-width:480px){.big{grid-template-columns:repeat(3,minmax(0,1fr))}.big .n{font-size:28px}}
+.share{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:8px 0 6px}.share i{display:block}
+.legend{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:14px;margin-bottom:20px}
+#segs{margin:6px 0 20px}
+#segs .s{display:grid;grid-template-columns:46px minmax(0,1fr);border-bottom:1px solid var(--line)}
+#segs .s>b{align-self:stretch;display:grid;place-items:center;font-family:var(--num);font-size:22px;color:#fff;background:var(--red)}
+#segs .s.lift>b,#segs .s.hike>b{background:none;color:var(--lift)}
+#segs button.o{border:0;background:none;text-align:start;padding:11px 0 11px 12px;width:100%}
+#segs .s.on button.o{background:var(--soft)}
+#segs .s.x{opacity:.5}
+#segs .t{display:flex;justify-content:space-between;gap:8px;font-weight:600}.s.lift .t,.s.hike .t{font-weight:500}
+#segs .t .n{flex:none}
+#segs .q{font-size:14px;color:var(--mute)}
+#segs .s i{display:block;height:5px;border-radius:3px;margin-top:6px;background:var(--red)}
+#segs .more{grid-column:2;padding:0 0 12px 12px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-size:13px;color:var(--mute)}
+#segs .more .n{display:block;font-size:18px;white-space:nowrap;color:var(--ink)}
+#segs .more .btn{grid-column:1/-1;min-height:44px;font-size:14px}
+#memo{width:100%;min-height:84px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);margin:6px 0 14px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:24px}
+</style>
+<section id="day" hidden>
+  <div class="wrap bar"><button class="btn" id="back" aria-label="ログ一覧へ戻る"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 4l-8 8 8 8"/></svg></button><h2 id="dayTitle"></h2><span class="mute" id="dayTag"></span></div>
+  <div class="map"><div id="mapDay" style="height:44vh;min-height:280px"></div><div class="key">速度 km/h<i></i><span class="n"><span>0</span><span>35</span><span>70+</span></span></div></div>
+  <div class="wrap">
+    <div class="play"><button id="play" aria-label="リプレイを再生"></button><p id="read"></p></div>
+    <svg id="prof" role="img" aria-label="標高の推移"></svg>
+    <input type="range" id="seek" min="0" max="1000" value="0" aria-label="リプレイ位置">
+    <div class="big" id="dayBig"></div>
+    <h2>時間の使い方</h2><div class="share" id="share"></div><div class="legend" id="shareKey"></div>
+    <h2>1本ごとの記録</h2><div id="segs"></div>
+    <label for="memo"><h2>メモ</h2></label><textarea id="memo" placeholder="雪質、コース、一緒に行った人など"></textarea>
+    <div class="acts"><button class="btn" id="gpx">GPXを書き出す</button><button class="btn quiet" id="del">この日を削除</button></div>
+  </div>
+</section>
+
+<style>
+#season .hero{background:var(--red);color:#fff;padding:calc(18px + env(safe-area-inset-top)) 0 22px}
+#season select{background:transparent;color:#fff;border:1.5px solid #fff;border-radius:10px;min-height:44px;padding:0 10px}#season option{color:#201419;background:#fff}
+#season .hero .h{display:flex;justify-content:space-between;align-items:center;gap:10px}
+#season .hero .v{font-family:var(--num);font-size:clamp(68px,20vw,112px);font-weight:700;line-height:1.15;margin-top:8px}.hero .v small{font-size:26px}
+.rows{display:grid;gap:8px;margin:10px 0 26px}
+.rows div{display:grid;grid-template-columns:minmax(92px,42%) minmax(0,1fr) auto;gap:10px;align-items:center;font-size:15px}
+.rows i{display:block;height:18px;border-radius:0 5px 5px 0;background:var(--red)}.rows.l i{background:var(--lift)}
+.rows .n{font-size:18px}
+</style>
+<section id="season" hidden>
+  <div class="hero"><div class="wrap"><div class="h"><h1>シーズン</h1><select id="selSeason" aria-label="シーズン"></select></div><p class="v" id="seaVert"></p><p id="seaCap"></p></div></div>
+  <div class="wrap"><div class="big" id="seaBig" style="border-top:0"></div>
+  <h2>日ごとの滑走標高差</h2><div class="rows" id="seaDays"></div>
+  <h2>乗ったリフト</h2><div class="rows l" id="seaLifts"></div>
+  <p class="mute" id="seaNote"></p></div>
+</section>
+
+<style>
+#data h2{margin:26px 0 6px}#data .acts{margin:10px 0 0}
+#data .f{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+#data .f input,#data .f select{min-height:44px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;width:128px}
+#data .f .mute{grid-column:1/-1}
+</style>
+<section id="data" hidden><div class="wrap">
+  <div class="head"><h1>設定とデータ</h1></div>
+  <div class="f"><label for="layer">地図の背景</label><select id="layer"><option value="pale">淡色地図</option><option value="photo">航空写真</option><option value="none">なし</option></select><span class="mute" id="layerNote">国土地理院の地図を使います。</span></div>
+  <div class="f"><label for="off">標高の補正 (m)</label><input type="number" id="off" step="1" inputmode="numeric"><span class="mute">AndroidのGPSは標高が約40m高く出るため、初期値を-40にしています。滑走標高差には影響しません。次の記録から反映します。</span></div>
+  <h2>オフライン準備</h2><p class="mute" id="offNote">山の上は電波が弱い場所があります。出発前に地図とコース形状を保存してください。</p>
+  <div class="acts"><button class="btn" id="prep">ゲレンデの地図を保存</button></div>
+  <h2>バックアップ</h2><p class="mute">記録はこの端末のブラウザの中だけに保存されます。ブラウザのデータを消すと記録も消えます。</p>
+  <div class="acts"><button class="btn" id="bak">すべて書き出す</button><button class="btn" id="res">バックアップを読み込む</button><button class="btn quiet" id="imp2">GPXを読み込む</button></div>
+  <h2>判定のしくみ</h2><p class="mute">標高の変化と、リフトの位置に沿って上っているかで、リフトと滑走を分けます。4分未満の立ち止まりは同じ1本として数えます。最高速度は、GPSの1点だけの跳ねを除いた値です。スマホのGPSなので、速度と距離は目安です。</p>
+  <h2>データの出典</h2><p class="mute">リフトとコースの位置: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)<br>背景地図: <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院 地理院タイル</a><br>個人用の非公式アプリです。スキー場とは関係ありません。</p>
+</div></section>
+</main>
+
+<style>
+nav{position:fixed;inset:auto 0 0;z-index:1000;background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav div{display:grid;grid-template-columns:repeat(4,1fr);max-width:560px;margin:auto}
+nav a{display:grid;justify-items:center;gap:1px;padding:8px 0 7px;font-size:13px;color:var(--mute);text-decoration:none}
+nav a[aria-current]{color:var(--redt);font-weight:700}
+nav svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#dark{position:fixed;inset:0;z-index:3000;background:#000;color:#8d8d8d;display:grid;place-items:center;text-align:center;touch-action:none;user-select:none;-webkit-user-select:none}
+#dark .n{font-size:22px}#dark p{font-size:15px}#hold{width:190px;height:6px;border-radius:3px;background:#222;margin:16px auto 0;overflow:hidden}#hold i{display:block;height:100%;width:0;background:#8d8d8d}
+#toast{position:fixed;z-index:2500;left:50%;translate:-50%;bottom:calc(84px + env(safe-area-inset-bottom));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;width:max-content;max-width:calc(100vw - 32px);display:flex;gap:14px;align-items:center;font-size:15px}
+#toast button{border:0;background:none;font-weight:700;min-height:32px;text-decoration:underline}
+dialog{border:0;border-radius:16px;background:var(--bg);color:var(--ink);padding:22px;max-width:min(420px,calc(100vw - 32px))}dialog::backdrop{background:#0009}
+dialog p{margin:8px 0 18px}dialog .two{margin:0}
+.leaflet-container{background:var(--soft);font:13px system-ui,sans-serif}
+.al{white-space:nowrap;font-weight:700;font-size:14px;color:var(--ink);text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 5px var(--bg)}
+.leaflet-tooltip.lt{background:var(--bg);color:var(--ink);border:0;box-shadow:none;padding:2px 7px}
+.me{border-radius:50%;background:var(--red);border:3px solid #fff;box-shadow:0 0 0 1.5px var(--ink)}
+.leaflet-container .leaflet-control-attribution{background:var(--bg);color:var(--mute)}.leaflet-control-attribution a{color:inherit}
+.dk .leaflet-tile-pane{filter:brightness(.62)}
+</style>
+<nav aria-label="画面"><div>
+  <a href="#rec"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>記録</a>
+  <a href="#log"><svg viewBox="0 0 24 24"><path d="M3 19L9.5 7l4 7 2.5-4 5 9z"/></svg>ログ</a>
+  <a href="#season"><svg viewBox="0 0 24 24"><path d="M5 20v-7M12 20V5M19 20v-10"/></svg>シーズン</a>
+  <a href="#data"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>設定</a>
+</div></nav>
+<div id="dark" hidden><div><p>記録中</p><p class="n" id="darkTxt"></p><p>解除するには長押し</p><div id="hold"><i></i></div></div></div>
+<div id="toast" role="status" hidden></div>
+<dialog id="dlg"><h2 id="dlgT"></h2><p id="dlgP"></p><div class="two"><button class="btn quiet" id="dlgN"></button><button class="btn main" id="dlgY"></button></div></dialog>
+<input type="file" id="fGpx" accept=".gpx,application/gpx+xml,application/xml,text/xml,application/octet-stream" multiple hidden>
+<input type="file" id="fBak" accept=".json,application/json" hidden>
+<script src="leaflet.js"></script>
+<script src="data.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
