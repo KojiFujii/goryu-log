@@ -33,6 +33,11 @@ const Store = (() => {
   };
 })();
 let days = [], samples = [], pistes = [];
+for (const c of R.courses) { const a = c.g.map(p => p[0]), o = c.g.map(p => p[1]); c.box = [Math.min(...a), Math.min(...o), Math.max(...a), Math.max(...o)]; }
+function runName(s) {
+  const c = Engine.courses(A.r, s, R.courses); if (c.length) return c.join(' → ');
+  const m = (s.a + s.b) >> 1, o = R.other.find(x => A.r.LA[m] > x[1] && A.r.LO[m] > x[2] && A.r.LA[m] < x[3] && A.r.LO[m] < x[4]); return o ? o[0] : '';
+}
 const shown = () => days.length ? days : samples;
 
 // ---------------- 小さな部品
@@ -112,7 +117,7 @@ async function loadPistes(force) {
         return { n: t['name:ja'] || t.name || t['piste:name'] || null, g, area: t.area === 'yes' || (g.length > 3 && g[0].join() === g[g.length - 1].join()), box: [Math.min(...a), Math.min(...o), Math.max(...a), Math.max(...o)] };
       });
       if (!p.length) continue;
-      pistes = p; LS.set('pistes', { t: Date.now(), p }); redraw(); if (cur) renderSegs(); return true;
+      pistes = p; LS.set('pistes', { t: Date.now(), p }); redraw(); return true;
     } catch { }
   }
   return !!c;
@@ -260,8 +265,8 @@ const big = a => a.map(([v, u, l]) => `<div><b class="n">${v}<small> ${u}</small
 function renderSegs() {
   const mx = Math.max(1, ...A.segs.filter(s => s.k === 'run').map(s => s.max));
   $('segs').innerHTML = A.segs.map((s, i) => {
-    const on = sel === s.t0, run = s.k === 'run', c = run && pistes.length ? Engine.courses(A.r, s, pistes) : [];
-    return `<div class="s ${s.k}${on ? ' on' : ''}${s.x ? ' x' : ''}"><b>${run ? s.no || '–' : '↑'}</b><button class="o" data-i="${i}" aria-expanded="${on}"><span class="t"><span>${esc(run ? c.join(' → ') || `${hm(s.t0)} の滑走` : NAME(s))}</span><span class="n">${run ? kmh(s.max) + ' km/h' : dur(s.dur)}</span></span><span class="q">${run ? `${s.dist < 1000 ? int(s.dist) + 'm' : km(s.dist) + 'km'} ・ 標高差 ${int(Math.abs(s.dz))}m ・ ${dur(s.dur)}` : `${hm(s.t0)} ・ ${int(s.dz)}m上昇`}${s.est ? ' ・ 一部推定' : ''}${s.x ? ' ・ 集計外' : ''}</span>${run ? `<i style="width:${s.max / mx * 100}%"></i>` : ''}</button>${on ? `<div class="more">${run ? `<div><b class="n">${kmh(s.avg)}</b>平均 km/h</div><div><b class="n">${s.deg.toFixed(0)}°</b>平均斜度</div>` : `<div><b class="n">${int(s.dist)}m</b>乗車距離</div>`}<div><b class="n">${Math.round(s.hi)}→${Math.round(s.lo)}</b>${run ? '標高 m' : '上→下 m'}</div><button class="btn quiet" data-x="${i}">${s.x ? '集計に戻す' : '集計から外す'}</button></div>` : ''}</div>`;
+    const on = sel === s.t0, run = s.k === 'run', c = run ? runName(s) : '';
+    return `<div class="s ${s.k}${on ? ' on' : ''}${s.x ? ' x' : ''}"><b>${run ? s.no || '–' : '↑'}</b><button class="o" data-i="${i}" aria-expanded="${on}"><span class="t"><span>${esc(run ? c || `${hm(s.t0)} の滑走` : NAME(s))}</span><span class="n">${run ? kmh(s.max) + ' km/h' : dur(s.dur)}</span></span><span class="q">${run ? `${c ? hm(s.t0) + ' ・ ' : ''}${s.dist < 1000 ? int(s.dist) + 'm' : km(s.dist) + 'km'} ・ 標高差 ${int(Math.abs(s.dz))}m ・ ${dur(s.dur)}` : `${hm(s.t0)} ・ ${int(s.dz)}m上昇`}${s.est ? ' ・ 一部推定' : ''}${s.x ? ' ・ 集計外' : ''}</span>${run ? `<i style="width:${s.max / mx * 100}%"></i>` : ''}</button>${on ? `<div class="more">${run ? `<div><b class="n">${kmh(s.avg)}</b>平均 km/h</div><div><b class="n">${s.deg.toFixed(0)}°</b>平均斜度</div>` : `<div><b class="n">${int(s.dist)}m</b>乗車距離</div>`}<div><b class="n">${Math.round(s.hi)}→${Math.round(s.lo)}</b>${run ? '標高 m' : '上→下 m'}</div><button class="btn quiet" data-x="${i}">${s.x ? '集計に戻す' : '集計から外す'}</button></div>` : ''}</div>`;
   }).join('') || '<p class="mute">滑走とリフトを検出できませんでした。記録が短いか、GPSの精度が足りない可能性があります。</p>';
 }
 $('segs').onclick = async e => {
