@@ -1,7 +1,7 @@
 // 滑走判定エンジン(画面に依存しない純粋関数だけ)
 // 点の形式: [時刻ms, 緯度, 経度, 標高m|null, 水平誤差m|null, 速度m/s|null]
 const Engine = (() => {
-  const VER = 3, STEP = 2000, D2R = Math.PI / 180, RE = 6371000;
+  const VER = 4, STEP = 2000, D2R = Math.PI / 180, RE = 6371000;
   const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 
   function projector(lat0, lon0) {
@@ -14,10 +14,10 @@ const Engine = (() => {
   }
 
   // 誤差の大きい点と、ありえない飛びを捨てる
-  function clean(pts) {
+  function clean(pts, lim = 50) {
     const out = []; let rej = 0;
     for (const p of pts) {
-      if (p[4] != null && p[4] > 50) continue;
+      if (p[4] != null && p[4] > lim) continue;
       const q = out[out.length - 1];
       if (q) {
         const dt = (p[0] - q[0]) / 1000;
@@ -81,9 +81,11 @@ const Engine = (() => {
   }
 
   function analyze(raw, lifts = [], opt = {}) {
-    const pts = clean(raw), empty = { ver: VER, segs: [], r: null, sum: summary([], null) };
-    if (pts.length < 5 || pts[pts.length - 1][0] - pts[0][0] < 10000) return empty;
-    const r = resample(pts, opt.off || 0), { n, T, X, Y, Z, H, V, S } = r;
+    let pts = clean(raw), rough = false;
+    if (pts.length < 5) { const q = clean(raw, 1000); if (q.length > pts.length) { pts = q; rough = true; } } // 屋内など。軌跡だけ出す
+    if (pts.length < 2) return { ver: VER, segs: [], r: null, sum: summary([], null) };
+    const r = resample(pts, opt.off || 0), { n, T, X, Y, Z, H, V, S } = r; r.rough = rough;
+    if (rough || pts.length < 5 || n < 6) return { ver: VER, segs: [], r, sum: summary([], r) };
     const LL = lifts.map(l => {
       const [x, y] = r.pr(...l.b), [x2, y2] = r.pr(...l.t), len = Math.hypot(x2 - x, y2 - y);
       return { n: l.n, x, y, len, ux: (x2 - x) / len, uy: (y2 - y) / len };
@@ -181,8 +183,8 @@ const Engine = (() => {
   }
 
   function summary(segs, r) {
-    const o = { ver: VER, runs: 0, dist: 0, vert: 0, max: 0, best: 0, hi: null, lo: null, tRun: 0, tLift: 0, tAll: 0, lifts: {} };
-    if (r) { o.tAll = (r.T[r.n - 1] - r.T[0]) / 1000; }
+    const o = { ver: VER, runs: 0, dist: 0, vert: 0, max: 0, best: 0, move: 0, mmax: 0, hi: null, lo: null, tRun: 0, tLift: 0, tAll: 0, lifts: {} };
+    if (r) { o.tAll = (r.T[r.n - 1] - r.T[0]) / 1000; for (let i = 1; i < r.n; i++) { if (r.H[i] > .5) o.move += r.S[i]; if (!r.G[i]) o.mmax = Math.max(o.mmax, r.H[i]); } }
     for (const s of segs) {
       if (s.x) continue;
       if (r && r.has) { o.hi = Math.max(o.hi ?? -1e9, s.hi); o.lo = Math.min(o.lo ?? 1e9, s.lo); }

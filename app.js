@@ -85,12 +85,16 @@ function drawBase(m) {
 const redraw = () => { maps.forEach(drawBase); if (cur) drawProfile(); };
 const me = () => L.marker(R.center, { interactive: false, keyboard: false, zIndexOffset: 900, icon: L.divIcon({ className: 'me', iconSize: [20, 20] }) });
 const RAMP = ['#f2a516', '#ee7118', '#dd3a1c', '#b0123f', '#7a0f57', '#3f0c52'], bin = v => Math.min(5, v * 3.6 / 70 * 6 | 0);
+// 再生と軌跡の対象。滑走もリフトもない記録では、移動全体を1区間として扱う
+function parts(a, only) {
+  if (only) return [only]; const l = a.segs.filter(s => !s.x);
+  return l.length || !a.r || a.r.n < 2 ? l : [{ k: 'move', a: 0, b: a.r.n - 1, t0: a.r.T[0] }];
+}
 function drawTrack(g, a, only) {
-  g.clearLayers(); const { r, segs } = a; if (!r) return;
+  g.clearLayers(); const { r } = a; if (!r) return;
   const bins = RAMP.map(() => []), lifts = [], all = [];
-  for (const s of segs) {
-    if (s.x || (only && s !== only)) continue;
-    if (s.k !== 'run') { const l = []; for (let i = s.a; i <= s.b; i += 3) l.push([r.LA[i], r.LO[i]]); lifts.push(l); continue; }
+  for (const s of parts(a, only)) {
+    if (s.k !== 'run' && s.k !== 'move') { const l = []; for (let i = s.a; i <= s.b; i += 3) l.push([r.LA[i], r.LO[i]]); lifts.push(l); continue; }
     let c = -1, l; const w = []; for (let i = s.a; i <= s.b; i++) {
       const q = [r.LA[i], r.LO[i]], b = bin(r.V[i]); w.push(q);
       if (b !== c) { if (l) l.push(q); l = [q]; bins[b].push(l); c = b; } else l.push(q);
@@ -231,7 +235,7 @@ function renderLog() {
   $('logNote').textContent = demo && D.length ? '表示中はサンプル(架空の滑走)です。最初の記録を保存すると消えます。' : '';
   $('list').innerHTML = D.length ? D.map(d => {
     const t = new Date(d.t0), s = d.sum;
-    return `<button class="day" data-id="${esc(d.id)}"${picking ? ` aria-pressed="${picked.has(d.id)}"` : ''}>${picking ? '<span class="ck"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg></span>' : ''}<span class="d">${t.getMonth() + 1}/${t.getDate()}<small>${t.getFullYear()} ${WD[t.getDay()]}</small></span><span><strong>${s.runs}本 ・ ${km(s.dist)}km</strong><span class="m">最高 ${kmh(s.max)}km/h ・ ${hm(d.t0)}–${hm(d.t1)}${d.demo && !demo ? ' ・ 模擬' : ''}</span>${wxLine(d) ? `<span class="m" style="display:block">${esc(wxLine(d))}</span>` : ''}</span><span class="v">${int(s.vert)}<small>m</small></span></button>`;
+    return `<button class="day" data-id="${esc(d.id)}"${picking ? ` aria-pressed="${picked.has(d.id)}"` : ''}>${picking ? '<span class="ck"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg></span>' : ''}<span class="d">${t.getMonth() + 1}/${t.getDate()}<small>${t.getFullYear()} ${WD[t.getDay()]}</small></span><span><strong>${s.runs ? `${s.runs}本 ・ ${km(s.dist)}km` : `移動 ${s.move < 1000 ? int(s.move) + 'm' : km(s.move) + 'km'}`}</strong><span class="m">最高 ${kmh(s.runs ? s.max : s.mmax)}km/h ・ ${hm(d.t0)}–${hm(d.t1)}${d.demo && !demo ? ' ・ 模擬' : ''}</span>${wxLine(d) ? `<span class="m" style="display:block">${esc(wxLine(d))}</span>` : ''}</span><span class="v">${int(s.vert)}<small>m</small></span></button>`;
   }).join('') : `<div class="empty"><h2>まだ記録がありません</h2><p class="mute">ゲレンデで「記録を始める」を押すと、ここに1日ずつ残ります。</p><button class="btn" id="showS">サンプルを見る</button></div>`;
   if ($('showS')) $('showS').onclick = () => { makeSamples(); renderLog(); };
 }
@@ -341,7 +345,7 @@ $('wxForm').onsubmit = async e => {
   e.preventDefault(); const d = cur; d.wm = cleanWm({ c: $('mC').value, q: $('mQ').value, w: $('mW').value, t: $('mT').value, ss: $('mS').value, sb: $('mB').value }); $('wxForm').hidden = true; renderWx();
   if (!samples.includes(d)) try { await Store.put(d); toast('保存しました'); } catch { toast('保存できませんでした'); }
 };
-const NAME = s => s.k === 'lift' ? s.n || 'リフト(名称不明)' : s.k === 'hike' ? '登り' : `滑走 ${s.no || ''}`;
+const NAME = s => s.k === 'lift' ? s.n || 'リフト(名称不明)' : s.k === 'hike' ? '登り' : s.k === 'move' ? '移動' : `滑走 ${s.no || ''}`;
 function openDay(id) {
   const d = days.concat(samples).find(x => x.id === id); if (!d) { location.hash = 'log'; return; }
   if (cur !== d) sel = null; cur = d; A = Engine.analyze(d.pts, R.lifts, d); pause();
@@ -351,7 +355,7 @@ function openDay(id) {
 }
 function renderDay() {
   const s = A.sum, rest = Math.max(0, s.tAll - s.tRun - s.tLift);
-  $('dayBig').innerHTML = big([[s.runs, '本', '滑走本数'], [km(s.dist), 'km', '滑走距離'], [int(s.vert), 'm', '滑走標高差'], [kmh(s.max), 'km/h', '最高速度'], [kmh(s.tRun ? s.dist / s.tRun : 0), 'km/h', '平均速度'], [km(s.best), 'km', '最長の1本'], [s.hi == null ? '–' : int(s.hi), 'm', '最高地点'], [Object.values(s.lifts).reduce((a, b) => a + b, 0), '回', 'リフト']]);
+  $('dayBig').innerHTML = !A.segs.length ? big([s.move < 1000 ? [int(s.move), 'm', '移動距離'] : [km(s.move), 'km', '移動距離'], [Math.max(1, Math.round(s.tAll / 60)), '分', '記録時間'], [kmh(s.mmax), 'km/h', '最高速度']]) : big([[s.runs, '本', '滑走本数'], [km(s.dist), 'km', '滑走距離'], [int(s.vert), 'm', '滑走標高差'], [kmh(s.max), 'km/h', '最高速度'], [kmh(s.tRun ? s.dist / s.tRun : 0), 'km/h', '平均速度'], [km(s.best), 'km', '最長の1本'], [s.hi == null ? '–' : int(s.hi), 'm', '最高地点'], [Object.values(s.lifts).reduce((a, b) => a + b, 0), '回', 'リフト']]);
   const sh = [[s.tRun, 'var(--red)', '滑走'], [s.tLift, 'var(--lift)', 'リフト'], [rest, 'var(--line)', '待ち・休憩']], T = s.tAll || 1;
   $('share').innerHTML = sh.map(x => `<i style="width:${x[0] / T * 100}%;background:${x[1]}"></i>`).join('');
   $('shareKey').innerHTML = sh.map(x => `<span><b style="color:${x[2] === '待ち・休憩' ? 'var(--mute)' : x[1] === 'var(--red)' ? 'var(--redt)' : x[1]}">${x[2]}</b> ${dur(x[0])}</span>`).join('');
@@ -363,7 +367,7 @@ function renderSegs() {
   $('segs').innerHTML = A.segs.map((s, i) => {
     const on = sel === s.t0, run = s.k === 'run', c = run ? runName(s) : '';
     return `<div class="s ${s.k}${on ? ' on' : ''}${s.x ? ' x' : ''}"><b>${run ? s.no || '–' : '↑'}</b><button class="o" data-i="${i}" aria-expanded="${on}"><span class="t"><span>${esc(run ? c || `${hm(s.t0)} の滑走` : NAME(s))}</span><span class="n">${run ? kmh(s.max) + ' km/h' : dur(s.dur)}</span></span><span class="q">${run ? `${c ? hm(s.t0) + ' ・ ' : ''}${s.dist < 1000 ? int(s.dist) + 'm' : km(s.dist) + 'km'} ・ 標高差 ${int(Math.abs(s.dz))}m ・ ${dur(s.dur)}` : `${hm(s.t0)} ・ ${int(s.dz)}m上昇`}${s.est ? ' ・ 一部推定' : ''}${s.x ? ' ・ 集計外' : ''}</span>${run ? `<i style="width:${s.max / mx * 100}%"></i>` : ''}</button>${on ? `<div class="more">${run ? `<div><b class="n">${kmh(s.avg)}</b>平均 km/h</div><div><b class="n">${s.deg.toFixed(0)}°</b>平均斜度</div>` : `<div><b class="n">${int(s.dist)}m</b>乗車距離</div>`}<div><b class="n">${Math.round(s.hi)}→${Math.round(s.lo)}</b>${run ? '標高 m' : '上→下 m'}</div><button class="btn quiet" data-x="${i}">${s.x ? '集計に戻す' : '集計から外す'}</button></div>` : ''}</div>`;
-  }).join('') || '<p class="mute">滑走とリフトを検出できませんでした。記録が短いか、GPSの精度が足りない可能性があります。</p>';
+  }).join('') || `<p class="mute">${!A.r ? '位置を受信できなかったため、軌跡がありません。' : A.r.rough ? '滑走とリフトは見つかりませんでした。GPSの精度が低いため、おおまかな移動の軌跡だけを表示しています。' : '滑走とリフトは見つかりませんでした。移動の軌跡を表示しています。'}</p>`;
 }
 $('segs').onclick = async e => {
   const x = e.target.closest('[data-x]'), o = e.target.closest('[data-i]');
@@ -375,9 +379,9 @@ $('segs').onclick = async e => {
 // リプレイの対象: 選んだ1本、または1日の全区間(待ち時間は飛ばす)
 function focusSeg(fit) {
   const s = A.segs.find(x => x.t0 === sel); seq = [];
-  for (const g of s ? [s] : A.segs) if (!g.x || s) for (let i = g.a; i <= g.b; i++) seq.push([i, g]);
+  for (const g of parts(A, s)) for (let i = g.a; i <= g.b; i++) seq.push([i, g]);
   const b = drawTrack(mapDay.track, A, s); pos = 0;
-  if (fit) { const c = b || (s ? L.latLngBounds([[A.r.LA[s.a], A.r.LO[s.a]], [A.r.LA[s.b], A.r.LO[s.b]]]) : null); mapDay.fitBounds(c || R.bounds, { padding: [22, 22], maxZoom: 17, animate: false }); }
+  if (fit) { const c = b || (s ? L.latLngBounds([[A.r.LA[s.a], A.r.LO[s.a]], [A.r.LA[s.b], A.r.LO[s.b]]]) : null); mapDay.fitBounds(c || R.bounds, { padding: [22, 22], maxZoom: A.segs.length ? 17 : 19, animate: false }); }
   $('play').disabled = !seq.length; drawProfile(); seek(0);
 }
 let px = null;
@@ -400,7 +404,7 @@ const PLAY = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor
 function pause() { cancelAnimationFrame(playing); playing = 0; $('play').innerHTML = PLAY; $('play').setAttribute('aria-label', 'リプレイを再生'); }
 $('play').onclick = () => {
   if (playing) return pause(); if (pos >= 1) seek(0); $('play').innerHTML = PAUSE; $('play').setAttribute('aria-label', '一時停止');
-  const total = sel ? Math.max(6, Math.min(20, seq.length / 8)) : Math.max(20, Math.min(90, A.segs.length * 3)); let last = performance.now();
+  const mv = seq[0][1].k === 'move', total = sel || mv ? Math.max(6, Math.min(mv ? 60 : 20, seq.length / 8)) : Math.max(20, Math.min(90, A.segs.length * 3)); let last = performance.now();
   const f = t => { seek(pos + (t - last) / 1000 / total); last = t; if (!mapDay.getBounds().pad(-.1).contains(mark.getLatLng())) mapDay.panTo(mark.getLatLng(), { animate: false }); if (pos >= 1) pause(); else playing = requestAnimationFrame(f); };
   playing = requestAnimationFrame(f);
 };
