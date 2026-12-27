@@ -43,7 +43,7 @@ const Store = (() => {
   };
 })();
 let days = [], samples = [], pistes = [];
-const APP_VER = '12 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
+const APP_VER = '13 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
 const fresh = () => { const u = new URL(location.href); u.searchParams.set('u', Date.now()); location.replace(u.href); };
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data !== 'new-version') return; e.ports[0]?.postMessage(1); if (rec || !$('wxForm').hidden) stale = true; else fresh(); });
 // スキー場を切り替える。地図の線とコース形状も入れ替える
