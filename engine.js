@@ -1,7 +1,7 @@
 // 滑走判定エンジン(画面に依存しない純粋関数だけ)
 // 点の形式: [時刻ms, 緯度, 経度, 標高m|null, 水平誤差m|null, 速度m/s|null]
 const Engine = (() => {
-  const VER = 5, STEP = 2000, D2R = Math.PI / 180, RE = 6371000;
+  const VER = 6, STEP = 2000, D2R = Math.PI / 180, RE = 6371000;
   const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 
   function projector(lat0, lon0) {
@@ -92,7 +92,26 @@ const Engine = (() => {
     if (rough || pts.length < 5 || n < 6) return { ver: VER, segs: [], r, sum: summary([], r) };
     const LL = lifts.map(l => {
       const [x, y] = r.pr(...l.b), [x2, y2] = r.pr(...l.t), len = Math.hypot(x2 - x, y2 - y);
-      return { n: l.n, x, y, len, ux: (x2 - x) / len, uy: (y2 - y) / len };
+      return { n: l.n, d: l.d || l.g, g: l.g, x, y, len, ux: (x2 - x) / len, uy: (y2 - y) / len };
+    });
+    // --- 0) 下りのリフト: 下り乗車できるリフトの真下を、一定の速さで真っすぐ下っている所。滑走に数えない
+    const dn = new Uint8Array(n);
+    LL.forEach((L, li) => {
+      if (!L.d) return; const cap = L.g ? 7.5 : L.d * 1.3 + .1;
+      for (let i = 0; i < n; i++) {
+        let p = onLift(L, X[i], Y[i]); if (p[1] > 22) continue;
+        let j = i, lost = 0, last = i, stop = 0; const q0 = p[0]; let q = p[0];
+        while (j + 1 < n) { const m = onLift(L, X[j + 1], Y[j + 1]); if (m[1] > 26 || m[0] > q + 4) break; stop = H[j + 1] < .5 ? stop + 1 : 0; if (stop * STEP > 6e5) break; j++; q = Math.min(q, m[0]); }
+        const go = q0 - q; if (go > Math.max(100, L.len * .55)) {
+          let a = i, b = j; while (a < b && H[a] < .8) a++; while (b > a && H[b] < .8) b--;
+          let pa = 0, v = [], off = 0, sw = 0; const sg = k => (X[k] - L.x) * L.uy - (Y[k] - L.y) * L.ux; for (let k = a + 4; k <= b - 4; k++) sw += (sg(k) - (sg(k - 2) + sg(k + 2) + sg(k - 4) + sg(k + 4)) / 4) ** 2;
+          const wob = Math.sqrt(sw / Math.max(1, b - a - 8)); // 横ブレ: ターンしていれば大きい
+          for (let k = a + 1; k <= b; k++) { pa += Math.hypot(X[k] - X[k - 1], Y[k] - Y[k - 1]); if (H[k] > .8) v.push(H[k]); off += onLift(L, X[k], Y[k])[1]; }
+          v.sort((x, y) => x - y); const md = v[v.length >> 1], sp = v[Math.floor(v.length * .85)] - v[Math.floor(v.length * .15)];
+          if (md < cap && md > 1.1 && v[Math.floor(v.length * .95)] < cap * 1.25 && sp < Math.max(.9, md * .3) && off / (b - a) < 13 && wob < 1.9 && pa < 1.12 * go + 25) for (let k = a; k <= b; k++) dn[k] = li + 1;
+        }
+        i = Math.max(i, j);
+      }
     });
     // --- 1) 点ごとの分類: 1=上り 2=滑走 0=その他
     const W = 10, st = new Uint8Array(n), up = new Uint8Array(n);
@@ -105,11 +124,12 @@ const Engine = (() => {
         const go = q[0] - p[0];
         if (p[1] < 45 && q[1] < 45 && go > sec * .7 && go > .85 * Math.hypot(X[b] - X[a], Y[b] - Y[a])) { up[i] = 1; break; }
       }
+      if (dn[i]) { st[i] = 1; continue; }
       if (r.has ? (vr > .3 && mv > .5) || (up[i] && vr > -.05) : up[i]) st[i] = 1;
       else if (mv > .4 && ((r.has && H[i] > .8 && vr < -.2) || H[i] > 2.5)) st[i] = 2; // 下っている、または歩きより速く進んでいる
     }
     // --- 2) 区間にまとめる
-    const runs = () => { const o = []; for (let i = 0; i < n; i++) { const l = o[o.length - 1]; if (l && l.s === st[i]) l.b = i; else o.push({ s: st[i], a: i, b: i }); } return o; };
+    const runs = () => { const o = []; for (let i = 0; i < n; i++) { const l = o[o.length - 1]; if (l && l.s === st[i] && dn[i] === l.d) l.b = i; else o.push({ s: st[i], d: dn[i], a: i, b: i }); } return o; };
     const set = (g, s) => { for (let i = g.a; i <= g.b; i++) st[i] = s; };
     const sec = g => (g.b - g.a + 1) * STEP / 1000;
     const moved = g => Math.hypot(X[g.b] - X[g.a], Y[g.b] - Y[g.a]);
@@ -117,7 +137,7 @@ const Engine = (() => {
       let ch = false; const g = runs();
       for (let i = 0; i < g.length; i++) {
         const c = g[i], p = g[i - 1], q = g[i + 1];
-        if (p && q && p.s === q.s && p.s) {
+        if (p && q && p.s === q.s && p.s && !p.d && !q.d && !c.d) {
           if (p.s === 2 && c.s === 0 && sec(c) < 900) { set(c, 2); ch = true; break; }                       // 途中で立ち止まった
           if (p.s === 2 && c.s === 1 && Z[c.b] - Z[c.a] < 15 && sec(c) < 60) { set(c, 2); ch = true; break; }  // 小さな登り返し
           if (p.s === 1 && c.s === 0 && sec(c) < 900 && moved(c) < 60) { set(c, 1); ch = true; break; }       // リフトの一時停止
@@ -133,8 +153,16 @@ const Engine = (() => {
       for (let i = g.a - 1; i >= 0 && i > g.a - 16 && !st[i] && H[i] > 1.2 && !up[i]; i--) st[i] = 2;
     }
     // --- 3) 区間の確定
-    const segs = [];
-    for (const g of runs()) {
+    const segs = [], todo = [];
+    for (const g of runs()) { // 続けて乗った別のリフトが1つにまとまっていたら、乗り換えた所で分ける
+      if (g.s === 1 && !g.d && !match(g.a, g.b)) {
+        const hit = []; LL.forEach(L => { let f = -1, l = -1, lo = 1e9, hi = -1e9; for (let i = g.a; i <= g.b; i++) { const m = onLift(L, X[i], Y[i]); if (m[1] > 25 || H[i] < .6) continue; if (f < 0) f = i; l = i; lo = Math.min(lo, m[0]); hi = Math.max(hi, m[0]); } if (f >= 0 && hi - lo > L.len * .6 && match(f, l)) hit.push([f, l]); });
+        hit.sort((x, y) => x[0] - y[0]); const cut = []; for (const h of hit) { const p = cut[cut.length - 1]; if (!p || h[0] > p[1] - 6) cut.push(h); else if (h[1] - h[0] > p[1] - p[0]) cut[cut.length - 1] = h; }
+        if (cut.length > 1) { cut.forEach(([a, b]) => todo.push({ s: 1, d: 0, a, b })); continue; }
+      }
+      todo.push(g);
+    }
+    for (const g of todo) {
       if (!g.s) continue;
       let { a, b } = g; const th = g.s === 2 ? 1.6 : .7;
       while (a < b && H[a] < th) a++; while (b > a && H[b] < th) b--;
@@ -144,10 +172,10 @@ const Engine = (() => {
         const blind = !r.has || u > (b - a) * .3; // 標高が分からない区間は、距離と速さで判断する
         if (cand.dist < (blind ? 250 : 120) || (blind ? cand.dist / Math.max(1, cand.mov) < 2.5 : dz > -15)) continue; cand.k = 'run'; }
       else {
-        const L = match(a, b);
+        const L = g.d ? LL[g.d - 1] : match(a, b);
         const fast = cand.dist / cand.dur > 1.3;
         if (!L && (dz < 20 || (fast && (dz < 40 || cand.dur < 90)))) continue; // 名称不明のリフトは控えめに判定
-        cand.k = L || fast ? 'lift' : 'hike'; cand.n = L ? L.n : null;
+        cand.k = L || fast ? 'lift' : 'hike'; cand.n = L ? L.n + (g.d ? '(下り)' : '') : null; if (g.d) cand.dn = 1;
       }
       segs.push(cand);
     }
@@ -219,16 +247,17 @@ const Engine = (() => {
   }
   // 1本をコースごとの区間に分ける。コースから外れた所は n=null
   function sections(r, s, list) {
-    const id = []; let last = null;
-    for (let i = s.a; i <= s.b; i++) {
-      const la = r.LA[i], lo = r.LO[i]; let bn = null, bd = 60, ld = 1e9;
-      for (const p of list) {
-        if (la < p.box[0] - .0007 || la > p.box[2] + .0007 || lo < p.box[1] - .0007 || lo > p.box[3] + .0007) continue;
-        const d = lineDist(p.g, la, lo); if (p.n === last) ld = Math.min(ld, d); if (d < bd) { bd = d; bn = p.n; }
-      }
-      if (last && ld < 60 && ld < bd + 15) bn = last; // コースが重なる所や合流では、直前のコースを優先する
-      id.push(bn); last = bn;
+    // 線からの離れの合計が一番小さくなる並びを選ぶ。乗り換えには重みを付け、平行するコースや合流で行き来しないようにする
+    const nm = [null, ...new Set(list.map(p => p.n))], at = {}, K = nm.length, N = s.b - s.a + 1, SW = 150, bk = new Int16Array(N * K); nm.forEach((n, i) => at[n] = i);
+    let C = new Float64Array(K);
+    for (let q = 0; q < N; q++) {
+      const la = r.LA[s.a + q], lo = r.LO[s.a + q], D = new Float64Array(K).fill(120); D[0] = 60;
+      for (const p of list) if (!(la < p.box[0] - .0007 || la > p.box[2] + .0007 || lo < p.box[1] - .0007 || lo > p.box[3] + .0007)) { const d = lineDist(p.g, la, lo), k = at[p.n]; if (d < 60 && d < D[k]) D[k] = d; }
+      let m = 0; for (let k = 1; k < K; k++) if (C[k] < C[m]) m = k;
+      const X = new Float64Array(K); for (let k = 0; k < K; k++) { const sw = q && C[m] + SW < C[k]; X[k] = (sw ? C[m] + SW : C[k]) + D[k]; bk[q * K + k] = sw ? m : k; } C = X;
     }
+    const id = new Array(N); let k0 = 0; for (let k = 1; k < K; k++) if (C[k] < C[k0]) k0 = k;
+    for (let q = N - 1; q >= 0; q--) { id[q] = nm[k0]; k0 = bk[q * K + k0]; }
     let g = []; id.forEach((n, k) => { const l = g[g.length - 1]; if (l && l.n === n) l.b = s.a + k; else g.push({ n, a: s.a + k, b: s.a + k }); });
     const len = x => { let d = 0; for (let i = x.a + 1; i <= x.b; i++) if (r.H[i] > .6) d += r.S[i]; return d; };
     for (;;) { // 短い切れ端は隣の区間へ入れる

@@ -146,10 +146,10 @@ vec2 x=A.xy/A.w*S,y=B.xy/B.w*S,t=y-x;float L=length(t);t=L>.01?t/L:vec2(1,0);vec
       return { n, a, b, v: vao(P.line, [[a, 'a', 3, F, false, 24, 0, 1], [a, 'b', 3, F, false, 24, 12, 1], [b, 'ca', 4, U, true, 8, 0, 1], [b, 'cb', 4, U, true, 8, 4, 1], [cor, 'k', 2, F, false, 0, 0]]) };
     }
     // 軌跡。list: {g:[[緯度,経度]], c:[[r,g,b]]}
-    function track(list) {
+    function track(list, ext = []) {
       if (trk) { gl.deleteBuffer(trk.a); gl.deleteBuffer(trk.b); trk = null; } if (!ready) return; const S = [], all = [];
       for (const { g, c } of list) { if (g.length < 2) continue; const p = [], q = []; for (let i = 1; i < g.length; i++) { const s = line([g[i - 1], g[i]], 3); s.forEach((e, j) => { if (j || i === 1) { p.push(e); const t = j / (s.length - 1), a = c[i - 1], b = c[i]; q.push([mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t), 255]); } }); } S.push({ p, c: q }); all.push(...p); }
-      trk = strip(S); gl.bindVertexArray(null); api.pts = all; home = null; frame();
+      trk = strip(S); gl.bindVertexArray(null); api.pts = all.concat(ext.map(e => pt(...e, 3))); home = null; frame();
     }
     // 軌跡全体が収まる位置を探す。左右の斜めのうち、山に隠れる点が少ないほうを選ぶ
     function fit(yaw, pitch) {

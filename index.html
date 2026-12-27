@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>五竜滑走ログ</title>
-<meta name="claude:search" content="白馬五竜スキー場の滑走記録アプリ。GPSで滑走とリフトを自動で分け、1本ごとの距離・標高差・最高速度を地図と標高グラフで見返し、リプレイやシーズン集計もできる。白地に朱色のスマホ向け画面。スキー・スノーボードのGPSトラッカー、滑走ログ、GPXビューア。">
+<title>滑走ログ</title>
+<meta name="claude:search" content="スキー場の滑走記録アプリ(白馬五竜・Hakuba47、ハチ高原・ハチ北、ジャム勝山)。GPSで滑走とリフトを自動で分け、1本ごとの距離・標高差・最高速度を地図と標高グラフで見返し、リプレイやシーズン集計もできる。白地に朱色のスマホ向け画面。スキー・スノーボードのGPSトラッカー、滑走ログ、GPXビューア。">
 <meta name="theme-color" content="#c4301c">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
@@ -41,7 +41,7 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 <style>
 #rec .top{padding-top:calc(14px + env(safe-area-inset-top))}
 #rec .top .wrap{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-#rec .top h1{font-weight:900;font-size:29px;overflow-wrap:anywhere}#rec .top p{font-size:14px;font-weight:600}
+#rec .top h1{font-weight:900;font-size:29px;overflow-wrap:anywhere}#rec .top h1.lg{font-size:22px;line-height:1.35}#rec .top p{font-size:14px;font-weight:600}
 #rec .top .r{flex:none;text-align:end}#tVal{display:block;font-size:34px;line-height:1.05}
 .map{position:relative;background:var(--soft);z-index:0}
 #mapRec{height:46vh;min-height:260px}
@@ -67,7 +67,7 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 .note{background:var(--soft);border-radius:6px;padding:12px 14px;font-size:14px;margin:12px 0}
 </style>
 <section id="rec">
-  <div class="top slant mt"><div class="wrap"><div><p id="now" hidden>GPSを待っています</p><h1 id="recTitle">白馬五竜</h1><p id="recSub">スキー場のリフト位置を表示中</p></div><div class="r"><p id="gps">GPS 未使用</p><p id="tBox" hidden><b class="n" id="tVal">0:00</b><span id="tLab">この1本</span></p></div></div></div>
+  <div class="top slant mt"><div class="wrap"><div><p id="now" hidden>GPSを待っています</p><h1 id="recTitle">白馬五竜・Hakuba47</h1><p id="recSub">記録中の位置から自動で選びます</p></div><div class="r"><p id="gps">GPS 未使用</p><p id="tBox" hidden><b class="n" id="tVal">0:00</b><span id="tLab">この1本</span></p></div></div></div>
   <div id="liveBox" class="wrap" hidden>
     <button id="spd"><span class="speed" id="numBox"><span class="rn"><b class="n" id="rnNo">0</b><small id="rnLab">本</small></span><em>km/h</em><b class="n" id="vNow">0</b></span><span id="gauge" hidden></span><span class="sw" id="spdSw"></span></button>
     <div id="liveTiles"></div>
@@ -248,6 +248,7 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 <section id="season" hidden>
   <div class="hero slant mt"><div class="wrap"><div class="h"><h1>シーズン</h1><select id="selSeason" aria-label="シーズン"></select></div><p class="v" id="seaVert"></p><p id="seaCap"></p></div></div>
   <div class="wrap"><div class="big" id="seaBig" style="border-top:0"></div>
+  <div id="seaPlace" hidden><h2>スキー場ごとの滑走日数</h2><div class="rows" id="seaPl"></div></div>
   <h2>日ごとの滑走標高差</h2><div class="rows" id="seaDays"></div>
   <h2>乗ったリフト</h2><div class="rows l" id="seaLifts"></div>
   <p class="mute" id="seaNote"></p></div>
@@ -261,9 +262,10 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 </style>
 <section id="data" hidden><div class="wrap">
   <div class="head"><h1>設定とデータ</h1></div>
+  <div class="f"><label for="rs">スキー場</label><select id="rs"></select><span class="mute">記録を始めると、位置から自動で切り替わります。ここは、出発前に地図を見たり保存したりするときに選びます。</span></div>
   <div class="f"><label for="layer">地図の背景</label><select id="layer"><option value="pale">淡色地図</option><option value="photo">航空写真</option><option value="none">なし</option></select><span class="mute" id="layerNote">国土地理院の地図を使います。</span></div>
   <div class="f"><label for="off">標高の補正 (m)</label><input type="number" id="off" step="1" inputmode="numeric"><span class="mute">AndroidのGPSは標高が約40m高く出るため、初期値を-40にしています。滑走標高差には影響しません。次の記録から反映します。</span></div>
-  <div class="f"><label for="away">スキー場の外の記録も集計する</label><input type="checkbox" id="away" style="width:28px;min-height:28px;accent-color:var(--red)"><span class="mute">ほかのスキー場で使うときはオンにしてください。オフなら、白馬五竜とHakuba47の外で記録した日は「シーズン」に入りません。</span></div>
+  <div class="f"><label for="away">スキー場の外の記録も集計する</label><input type="checkbox" id="away" style="width:28px;min-height:28px;accent-color:var(--red)"><span class="mute">オフなら、登録しているスキー場の外で記録した日は「シーズン」に入りません。登録外のスキー場で使うときはオンにしてください。</span></div>
   <h2>オフライン準備</h2><p class="mute" id="offNote">山の上は電波が弱い場所があります。出発前に地図とコース形状を保存してください。</p>
   <div class="acts"><button class="btn" id="prep">ゲレンデの地図を保存</button></div>
   <h2>バックアップ</h2><p class="mute">記録はこの端末のブラウザの中だけに保存されます。ブラウザのデータを消すと記録も消えます。</p>
@@ -271,7 +273,7 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
   <h2>アプリの版</h2><p class="mute">いまの版: <b id="ver"></b><br>新しい版は、開いたときに自動で切り替わります。変わらないときは下のボタンを押してください。記録は消えません。</p>
   <div class="acts"><button class="btn" id="upd">最新版に更新</button></div>
   <h2>判定のしくみ</h2><p class="mute"><b>1本の数え方:</b> リフトを降りてから、次のリフトに乗るまでを1本とします。途中で止まっても、15分未満なら同じ1本です。止まっていた時間は、滑走時間と平均速度に入れません。<br><b>リフトの判定:</b> 標高が上がり続けているか、リフトの線に沿って上へ進んでいるかで見分けます。リフトが途中で止まっても1回と数えます。<br><b>GPSの精度が悪いとき:</b> 記録は止めず、おおまかな位置でつなぎます。<br>最高速度は、GPSの1点だけの跳ねを除いた値です。スマホのGPSなので、速度と距離は目安です。</p>
-  <h2>データの出典</h2><p class="mute">リフトとコースの位置(コース名は公式コースガイドの図を参考に付与): © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)<br>背景地図・立体の標高: <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院 地理院タイル</a><br>天気・気温・風速・降雪: <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0)。気象モデルの計算値で、現地の実測ではありません。取得のとき、スキー場の位置と日付だけを送ります(スキー場の外で記録した日は、約1km単位に丸めた場所)。<br>個人用の非公式アプリです。スキー場とは関係ありません。</p>
+  <h2>データの出典</h2><p class="mute">リフトとコースの位置(コース名は各スキー場の公式コースマップを参考に付与。ジャム勝山とハチの一部の線は、国土地理院の航空写真・地図から作成): © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)<br>背景地図・立体の標高: <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院 地理院タイル</a><br>天気・気温・風速・降雪: <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0)。気象モデルの計算値で、現地の実測ではありません。取得のとき、スキー場の位置と日付だけを送ります(スキー場の外で記録した日は、約1km単位に丸めた場所)。<br>個人用の非公式アプリです。スキー場とは関係ありません。</p>
 </div></section>
 </main>
 
