@@ -43,7 +43,7 @@ const Store = (() => {
   };
 })();
 let days = [], samples = [], pistes = [];
-const APP_VER = '13 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
+const APP_VER = '14 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
 const fresh = () => { const u = new URL(location.href); u.searchParams.set('u', Date.now()); location.replace(u.href); };
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data !== 'new-version') return; e.ports[0]?.postMessage(1); if (rec || !$('wxForm').hidden) stale = true; else fresh(); });
 // スキー場を切り替える。地図の線とコース形状も入れ替える
@@ -97,7 +97,7 @@ function drawBase(m) {
   if (!TRIAL && TILE[set.layer]) m.tile = L.tileLayer(TILE[set.layer][0], { maxNativeZoom: 18, maxZoom: 19, minZoom: 10, crossOrigin: 'anonymous', attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院</a>' }).addTo(m);
   m.getContainer().classList.toggle('dk', isDark());
   const lc = css('--lift'), pc = css('--line'), bg = css('--bg'); m.base.clearLayers();
-  for (const p of pistes) (p.area ? L.polygon : L.polyline)(p.g, { color: pc, weight: p.area ? 1 : 9, opacity: m.tile ? .75 : 1, fillOpacity: .5, interactive: false }).addTo(m.base);
+  for (const p of pistes.length ? pistes : R.courses) (p.area ? L.polygon : L.polyline)(p.g, { color: pc, weight: p.area ? 1 : 9, opacity: m.tile ? .75 : 1, fillOpacity: .5, interactive: false }).addTo(m.base);
   for (const l of R.lifts) {
     L.polyline([l.b, l.t], { color: bg, weight: 6, opacity: .9, interactive: false }).addTo(m.base);
     L.polyline([l.b, l.t], { color: lc, weight: l.g ? 3.5 : 2.5 }).bindTooltip(l.n, { sticky: true, className: 'lt' }).addTo(m.base);
