@@ -41,7 +41,8 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 #mapRec{height:46vh;min-height:260px}
 #start{display:block;width:100%;min-height:72px;margin:18px 0 12px;border:0;border-radius:14px;background:var(--red);color:#fff;font-size:22px;font-weight:700}
 .speed{display:flex;align-items:baseline;justify-content:center;gap:8px;padding:10px 0 0}
-.speed .n{font-size:clamp(108px,34vw,170px);line-height:.9;font-weight:700}
+.speed .n{font-size:clamp(88px,26vw,140px);line-height:.9;font-weight:700}
+.speed.na .n{font-size:44px;line-height:1.9;color:var(--mute)}.speed.na span{display:none}
 .speed span{font-size:20px;color:var(--mute)}
 #now{text-align:center;font-weight:700;font-size:18px;color:var(--redt);min-height:28px}
 .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0 14px;border-block:1px solid var(--line)}
@@ -213,13 +214,14 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
   <div class="head"><h1>設定とデータ</h1></div>
   <div class="f"><label for="layer">地図の背景</label><select id="layer"><option value="pale">淡色地図</option><option value="photo">航空写真</option><option value="none">なし</option></select><span class="mute" id="layerNote">国土地理院の地図を使います。</span></div>
   <div class="f"><label for="off">標高の補正 (m)</label><input type="number" id="off" step="1" inputmode="numeric"><span class="mute">AndroidのGPSは標高が約40m高く出るため、初期値を-40にしています。滑走標高差には影響しません。次の記録から反映します。</span></div>
+  <div class="f"><label for="away">スキー場の外の記録も集計する</label><input type="checkbox" id="away" style="width:28px;min-height:28px;accent-color:var(--red)"><span class="mute">ほかのスキー場で使うときはオンにしてください。オフなら、白馬五竜とHakuba47の外で記録した日は「シーズン」に入りません。</span></div>
   <h2>オフライン準備</h2><p class="mute" id="offNote">山の上は電波が弱い場所があります。出発前に地図とコース形状を保存してください。</p>
   <div class="acts"><button class="btn" id="prep">ゲレンデの地図を保存</button></div>
   <h2>バックアップ</h2><p class="mute">記録はこの端末のブラウザの中だけに保存されます。ブラウザのデータを消すと記録も消えます。</p>
   <div class="acts"><button class="btn" id="bak">すべて書き出す</button><button class="btn" id="res">バックアップを読み込む</button><button class="btn quiet" id="imp2">GPXを読み込む</button></div>
   <h2>アプリの版</h2><p class="mute">いまの版: <b id="ver"></b><br>新しい版は、開いたときに自動で切り替わります。変わらないときは下のボタンを押してください。記録は消えません。</p>
   <div class="acts"><button class="btn" id="upd">最新版に更新</button></div>
-  <h2>判定のしくみ</h2><p class="mute">標高の変化と、リフトの位置に沿って上っているかで、リフトと滑走を分けます。4分未満の立ち止まりは同じ1本として数えます。最高速度は、GPSの1点だけの跳ねを除いた値です。スマホのGPSなので、速度と距離は目安です。</p>
+  <h2>判定のしくみ</h2><p class="mute"><b>1本の数え方:</b> リフトを降りてから、次のリフトに乗るまでを1本とします。途中で止まっても、15分未満なら同じ1本です。止まっていた時間は、滑走時間と平均速度に入れません。<br><b>リフトの判定:</b> 標高が上がり続けているか、リフトの線に沿って上へ進んでいるかで見分けます。リフトが途中で止まっても1回と数えます。<br><b>GPSの精度が悪いとき:</b> 記録は止めず、おおまかな位置でつなぎます。<br>最高速度は、GPSの1点だけの跳ねを除いた値です。スマホのGPSなので、速度と距離は目安です。</p>
   <h2>データの出典</h2><p class="mute">リフトとコースの位置(コース名は公式コースガイドの図を参考に付与): © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)<br>背景地図: <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院 地理院タイル</a><br>天気・気温・風速・降雪: <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0)。気象モデルの計算値で、現地の実測ではありません。取得のとき、スキー場の位置と日付だけを送ります(スキー場の外で記録した日は、約1km単位に丸めた場所)。<br>個人用の非公式アプリです。スキー場とは関係ありません。</p>
 </div></section>
 </main>

@@ -1,7 +1,7 @@
 // 滑走判定エンジン(画面に依存しない純粋関数だけ)
 // 点の形式: [時刻ms, 緯度, 経度, 標高m|null, 水平誤差m|null, 速度m/s|null]
 const Engine = (() => {
-  const VER = 4, STEP = 2000, D2R = Math.PI / 180, RE = 6371000;
+  const VER = 5, STEP = 2000, D2R = Math.PI / 180, RE = 6371000;
   const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 
   function projector(lat0, lon0) {
@@ -17,8 +17,12 @@ const Engine = (() => {
   function clean(pts, lim = 50) {
     const out = []; let rej = 0;
     for (const p of pts) {
-      if (p[4] != null && p[4] > lim) continue;
       const q = out[out.length - 1];
+      if (p[4] != null && p[4] > lim) {
+        // 精度が悪い間も記録を止めない。15秒以上あき、誤差より大きく動いたときだけ使う
+        if (p[4] > 250 || !q || p[0] - q[0] < 15000 || dist(q, p) < Math.max(60, p[4] * .8) || dist(q, p) / ((p[0] - q[0]) / 1000) > 40) continue;
+        out.push([p[0], p[1], p[2], null, p[4], null]); rej = 0; continue;
+      }
       if (q) {
         const dt = (p[0] - q[0]) / 1000;
         if (dt <= 0) continue;
@@ -34,9 +38,9 @@ const Engine = (() => {
   function resample(pts, off) {
     const n = Math.floor((pts[pts.length - 1][0] - pts[0][0]) / STEP) + 1;
     const pr = projector(pts[0][1], pts[0][2]);
-    const T = new Array(n), X = new Array(n), Y = new Array(n), LA = new Array(n), LO = new Array(n), Z = new Array(n), V = new Array(n), G = new Array(n);
+    const T = new Array(n), X = new Array(n), Y = new Array(n), LA = new Array(n), LO = new Array(n), Z = new Array(n), V = new Array(n), G = new Array(n), N = new Array(n);
     // 標高なしの点は前後から補う
-    const alt = pts.map(p => p[3]); let has = alt.some(a => a != null);
+    const alt = pts.map(p => p[3]), nul = alt.map(a => a == null); let has = alt.some(a => a != null);
     if (has) {
       let last = null;
       for (let i = 0; i < alt.length; i++) {
@@ -55,7 +59,7 @@ const Engine = (() => {
       const a = pts[j], b = pts[Math.min(j + 1, pts.length - 1)], w = b[0] > a[0] ? Math.min(1, (t - a[0]) / (b[0] - a[0])) : 0;
       T[i] = t; LA[i] = a[1] + (b[1] - a[1]) * w; LO[i] = a[2] + (b[2] - a[2]) * w;
       Z[i] = has ? alt[j] + (alt[Math.min(j + 1, pts.length - 1)] - alt[j]) * w + off : 0;
-      G[i] = b[0] - a[0] > 15000;
+      G[i] = b[0] - a[0] > 15000; N[i] = nul[j] || nul[Math.min(j + 1, pts.length - 1)]; // N: 標高が不明で補った点
       V[i] = G[i] ? null : (w < .5 ? a[5] : b[5]);
     }
     const sm = (A, r) => { // 移動平均
@@ -71,7 +75,7 @@ const Engine = (() => {
     const H = new Array(n); // 位置から求めた速度
     for (let i = 0; i < n; i++) { const a = Math.max(0, i - 2), b = Math.min(n - 1, i + 2); H[i] = b > a ? Math.hypot(X[b] - X[a], Y[b] - Y[a]) / ((b - a) * STEP / 1000) : 0; }
     for (let i = 0; i < n; i++) if (V[i] == null || !(V[i] >= 0)) V[i] = H[i];
-    return { n, T, X, Y, LA: la, LO: lo, Z: z, V, H, S, G, has, pr };
+    return { n, T, X, Y, LA: la, LO: lo, Z: z, V, H, S, G, N, has, pr };
   }
 
   // リフト線上の位置: along=下駅からの距離, off=線からの距離
@@ -94,15 +98,15 @@ const Engine = (() => {
     const W = 10, st = new Uint8Array(n), up = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       const a = Math.max(0, i - W), b = Math.min(n - 1, i + W), sec = (b - a) * STEP / 1000;
-      const vr = (Z[b] - Z[a]) / sec;
+      const vr = (Z[b] - Z[a]) / sec, mv = Math.hypot(X[b] - X[a], Y[b] - Y[a]) / sec; // mv: 前後20秒で実際に進んだ速さ(停止中の標高のふらつきを除く)
       for (const L of LL) {
         const m = onLift(L, X[i], Y[i]); if (m[1] > 35) continue;
         const p = onLift(L, X[a], Y[a]), q = onLift(L, X[b], Y[b]);
         const go = q[0] - p[0];
         if (p[1] < 45 && q[1] < 45 && go > sec * .7 && go > .85 * Math.hypot(X[b] - X[a], Y[b] - Y[a])) { up[i] = 1; break; }
       }
-      if (r.has ? vr > .3 || (up[i] && vr > -.05) : up[i]) st[i] = 1;
-      else if (H[i] > .8 && (r.has ? vr < -.2 : H[i] > 1.5)) st[i] = 2;
+      if (r.has ? (vr > .3 && mv > .5) || (up[i] && vr > -.05) : up[i]) st[i] = 1;
+      else if (mv > .4 && ((r.has && H[i] > .8 && vr < -.2) || H[i] > 2.5)) st[i] = 2; // 下っている、または歩きより速く進んでいる
     }
     // --- 2) 区間にまとめる
     const runs = () => { const o = []; for (let i = 0; i < n; i++) { const l = o[o.length - 1]; if (l && l.s === st[i]) l.b = i; else o.push({ s: st[i], a: i, b: i }); } return o; };
@@ -114,7 +118,7 @@ const Engine = (() => {
       for (let i = 0; i < g.length; i++) {
         const c = g[i], p = g[i - 1], q = g[i + 1];
         if (p && q && p.s === q.s && p.s) {
-          if (p.s === 2 && c.s === 0 && sec(c) < 240) { set(c, 2); ch = true; break; }                       // 途中で立ち止まった
+          if (p.s === 2 && c.s === 0 && sec(c) < 900) { set(c, 2); ch = true; break; }                       // 途中で立ち止まった
           if (p.s === 2 && c.s === 1 && Z[c.b] - Z[c.a] < 15 && sec(c) < 60) { set(c, 2); ch = true; break; }  // 小さな登り返し
           if (p.s === 1 && c.s === 0 && sec(c) < 900 && moved(c) < 60) { set(c, 1); ch = true; break; }       // リフトの一時停止
           if (p.s === 1 && c.s === 2 && sec(c) < 40 && Z[c.a] - Z[c.b] < 12) { set(c, 1); ch = true; break; } // 標高のゆらぎ
@@ -125,18 +129,20 @@ const Engine = (() => {
     }
     // 滑走の前後で、まだ滑っている緩斜面を足す
     for (const g of runs()) if (g.s === 2) {
-      for (let i = g.b + 1; i < n && !st[i] && H[i] > 1.2 && !up[i]; i++) st[i] = 2;
-      for (let i = g.a - 1; i >= 0 && !st[i] && H[i] > 1.2 && !up[i]; i--) st[i] = 2;
+      for (let i = g.b + 1; i < n && i < g.b + 16 && !st[i] && H[i] > 1.2 && !up[i]; i++) st[i] = 2;
+      for (let i = g.a - 1; i >= 0 && i > g.a - 16 && !st[i] && H[i] > 1.2 && !up[i]; i--) st[i] = 2;
     }
     // --- 3) 区間の確定
     const segs = [];
     for (const g of runs()) {
       if (!g.s) continue;
-      let { a, b } = g; const th = g.s === 2 ? 1.2 : .7;
+      let { a, b } = g; const th = g.s === 2 ? 1.6 : .7;
       while (a < b && H[a] < th) a++; while (b > a && H[b] < th) b--;
       if (b - a < 5) continue;
       const dz = Z[b] - Z[a], cand = seg(a, b);
-      if (g.s === 2) { if (cand.dist < 120 || (r.has && dz > -15)) continue; cand.k = 'run'; }
+      if (g.s === 2) { let u = 0; for (let i = a; i <= b; i++) if (r.N[i]) u++;
+        const blind = !r.has || u > (b - a) * .3; // 標高が分からない区間は、距離と速さで判断する
+        if (cand.dist < (blind ? 250 : 120) || (blind ? cand.dist / Math.max(1, cand.mov) < 2.5 : dz > -15)) continue; cand.k = 'run'; }
       else {
         const L = match(a, b);
         const fast = cand.dist / cand.dur > 1.3;
@@ -188,7 +194,7 @@ const Engine = (() => {
     for (const s of segs) {
       if (s.x) continue;
       if (r && r.has) { o.hi = Math.max(o.hi ?? -1e9, s.hi); o.lo = Math.min(o.lo ?? 1e9, s.lo); }
-      if (s.k === 'run') { o.runs++; o.dist += s.dist; o.vert += Math.max(0, -s.dz); o.max = Math.max(o.max, s.max); o.best = Math.max(o.best, s.dist); o.tRun += s.dur; }
+      if (s.k === 'run') { o.runs++; o.dist += s.dist; o.vert += Math.max(0, -s.dz); o.max = Math.max(o.max, s.max); o.best = Math.max(o.best, s.dist); o.tRun += s.mov; }
       else if (s.k === 'lift') { o.tLift += s.dur; const k = s.n || 'リフト(名称不明)'; o.lifts[k] = (o.lifts[k] || 0) + 1; }
     }
     return o;
@@ -197,7 +203,9 @@ const Engine = (() => {
   // 滑走区間がどのコースを通ったか(コース形状があるときだけ)
   function courses(r, s, pistes) {
     const seq = new Map();
+    let tot = 0;
     for (let i = s.a; i <= s.b; i += 2) {
+      if (r.H[i] < .8) continue; tot++; // 立ち止まっている間は数えない
       let bn = null, bd = 60;
       for (const p of pistes) {
         const la = r.LA[i], lo = r.LO[i];
@@ -207,7 +215,6 @@ const Engine = (() => {
       }
       if (bn) seq.set(bn, (seq.get(bn) || 0) + 1);
     }
-    const tot = (s.b - s.a) / 2;
     return [...seq].filter(e => e[1] >= Math.max(4, tot * .07)).map(e => e[0]).slice(0, 6);
   }
   function inside(g, la, lo) { let c = false; for (let i = 0, j = g.length - 1; i < g.length; j = i++) if ((g[i][0] > la) !== (g[j][0] > la) && lo < (g[j][1] - g[i][1]) * (la - g[i][0]) / (g[j][0] - g[i][0]) + g[i][1]) c = !c; return c; }
