@@ -33,6 +33,9 @@ const Store = (() => {
   };
 })();
 let days = [], samples = [], pistes = [];
+const APP_VER = '6 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
+const fresh = () => { const u = new URL(location.href); u.searchParams.set('u', Date.now()); location.replace(u.href); };
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data !== 'new-version') return; e.ports[0]?.postMessage(1); if (rec || !$('wxForm').hidden) stale = true; else fresh(); });
 for (const c of R.courses) { const a = c.g.map(p => p[0]), o = c.g.map(p => p[1]); c.box = [Math.min(...a), Math.min(...o), Math.max(...a), Math.max(...o)]; }
 function runName(s) {
   const c = Engine.courses(A.r, s, R.courses); if (c.length) return c.join(' → ');
@@ -193,6 +196,7 @@ async function stop() {
   $('start').hidden = false; $('recNote').hidden = TRIAL; $('liveBox').hidden = true; $('recSub').textContent = 'スキー場のリフト位置を表示中'; $('gps').textContent = 'GPS 未使用';
   $('mapRec').style.height = ''; mapRec.track.clearLayers(); dot.remove(); mapRec.invalidateSize(); mapRec.fitBounds(R.bounds);
   if (ok) location.hash = 'day-' + ok.id; else toast('記録が短すぎるため保存しませんでした');
+  if (stale) fresh();
 }
 async function store(pts, ex, quiet) {
   if (pts.length < 5) return null;
@@ -232,6 +236,7 @@ function renderLog() {
   for (const i of picked) if (!picking || !D.some(d => d.id === i)) picked.delete(i);
   $('pick').hidden = !D.length; $('pick').textContent = picking ? 'やめる' : '選択'; $('imp1').hidden = picking; $('list').classList.toggle('sel', picking);
   $('pickBar').hidden = !picking; $('pickDel').disabled = !picked.size; $('pickDel').textContent = picked.size ? `${picked.size}件を削除` : '削除'; $('pickAll').textContent = D.length && picked.size === D.length ? '選択を解除' : 'すべて選択';
+  $('tryS').hidden = picking || demo;
   $('logNote').textContent = demo && D.length ? '表示中はサンプル(架空の滑走)です。最初の記録を保存すると消えます。' : '';
   $('list').innerHTML = D.length ? D.map(d => {
     const t = new Date(d.t0), s = d.sum;
@@ -243,6 +248,7 @@ $('list').onclick = e => { const b = e.target.closest('.day'); if (!b) return;
   if (!picking) { location.hash = 'day-' + b.dataset.id; return; }
   const i = b.dataset.id; picked.has(i) ? picked.delete(i) : picked.add(i); renderLog();
 };
+$('tryS').onclick = () => { makeSamples(); location.hash = 'day-s0'; };
 $('pick').onclick = () => { picking = !picking; $('toast').hidden = true; renderLog(); };
 $('pickAll').onclick = () => { const D = shown(), all = picked.size === D.length; picked.clear(); if (!all) D.forEach(d => picked.add(d.id)); renderLog(); };
 $('pickDel').onclick = async () => {
@@ -382,7 +388,7 @@ function focusSeg(fit) {
   for (const g of parts(A, s)) for (let i = g.a; i <= g.b; i++) seq.push([i, g]);
   const b = drawTrack(mapDay.track, A, s); pos = 0;
   if (fit) { const c = b || (s ? L.latLngBounds([[A.r.LA[s.a], A.r.LO[s.a]], [A.r.LA[s.b], A.r.LO[s.b]]]) : null); mapDay.fitBounds(c || R.bounds, { padding: [22, 22], maxZoom: A.segs.length ? 17 : 19, animate: false }); }
-  $('play').disabled = !seq.length; drawProfile(); seek(0);
+  drawProfile(); seek(0);
 }
 let px = null;
 function drawProfile() {
@@ -403,7 +409,10 @@ function seek(p) {
 const PLAY = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l14 8-14 8z"/></svg>', PAUSE = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
 function pause() { cancelAnimationFrame(playing); playing = 0; $('play').innerHTML = PLAY; $('play').setAttribute('aria-label', 'リプレイを再生'); }
 $('play').onclick = () => {
-  if (playing) return pause(); if (pos >= 1) seek(0); $('play').innerHTML = PAUSE; $('play').setAttribute('aria-label', '一時停止');
+  if (playing) return pause();
+  if (seq.length < 2) return toast('位置データがほとんどないため、この記録は再生できません');
+  { const r = A.r, X = seq.map(q => r.X[q[0]]), Y = seq.map(q => r.Y[q[0]]), rg = v => v.reduce((a, b) => Math.max(a, b), -1e9) - v.reduce((a, b) => Math.min(a, b), 1e9); if (Math.max(rg(X), rg(Y)) < 5) toast('ほとんど動いていない記録です。再生しても地図の印は動きません'); }
+  if (pos >= 1) seek(0); $('play').innerHTML = PAUSE; $('play').setAttribute('aria-label', '一時停止');
   const mv = seq[0][1].k === 'move', total = sel || mv ? Math.max(6, Math.min(mv ? 60 : 20, seq.length / 8)) : Math.max(20, Math.min(90, A.segs.length * 3)); let last = performance.now();
   const f = t => { seek(pos + (t - last) / 1000 / total); last = t; if (!mapDay.getBounds().pad(-.1).contains(mark.getLatLng())) mapDay.panTo(mark.getLatLng(), { animate: false }); if (pos >= 1) pause(); else playing = requestAnimationFrame(f); };
   playing = requestAnimationFrame(f);
@@ -477,6 +486,14 @@ $('prep').onclick = async () => {
   $('offNote').textContent = `地図 ${ok}/${u.length}枚${navigator.serviceWorker?.controller ? 'を保存しました。' : 'を取得しましたが、オフライン機能がまだ有効ではありません。ページを開き直してもう一度押してください。'}${p ? 'コース形状も保存済みです。' : 'コース形状は取得できませんでした。時間をおいて再度お試しください(記録には影響しません)。'}`;
 };
 
+$('ver').textContent = APP_VER;
+$('upd').onclick = async () => {
+  if (TRIAL) return toast('お試し版では使えません'); if (rec) return toast('記録中は更新できません。終了してから押してください'); if (!navigator.onLine) return toast('電波のある場所で押してください');
+  $('upd').disabled = true; $('upd').textContent = '更新しています…';
+  try { const g = await navigator.serviceWorker.getRegistration(); if (g) await g.unregister(); for (const k of await caches.keys()) if (k.startsWith('app-')) await caches.delete(k); await Promise.all(['./', 'index.html', 'app.js', 'engine.js', 'data.js', 'leaflet.js', 'leaflet.css'].map(u => fetch(u, { cache: 'reload' }))); } catch { }
+  fresh();
+};
+
 // ---------------- 画面の切り替え
 function route() {
   const h = location.hash.slice(1), v = h.startsWith('day-') ? 'day' : ['rec', 'log', 'season', 'data'].includes(h) ? h : TRIAL ? 'day' : 'rec';
@@ -491,7 +508,7 @@ function route() {
   if (TRIAL) { $('trialBox').hidden = false; $('recNote').hidden = true; $('start').textContent = '模擬の滑走で試す'; $('layerNote').textContent = 'お試し版では背景地図を表示できません。リフトの位置だけを表示します。'; }
   try { days = (await Store.all()).sort((a, b) => b.t0 - a.t0); } catch { }
   for (const d of days) if (!d.sum || d.sum.ver !== Engine.VER) { d.sum = Engine.analyze(d.pts, R.lifts, d).sum; Store.put(d).catch(() => { }); }
-  if (TRIAL || !days.length && /^#day-s\d/.test(location.hash)) makeSamples();
+  if (TRIAL || /^#day-s\d/.test(location.hash)) makeSamples();
   const c = LS.get('pistes', null); if (c) pistes = c.p;
   addEventListener('hashchange', route); route();
   new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', redraw);
