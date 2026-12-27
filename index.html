@@ -78,6 +78,8 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 .pin{display:grid;justify-items:center}.pin b{background:var(--red);color:#fff;border:2px solid #fff;border-radius:9px;padding:2px 9px;font-size:14px;white-space:nowrap}.pin i{width:16px;height:16px;margin-top:3px;border-radius:50%;background:var(--red);border:3px solid #fff;box-shadow:0 0 0 1.5px #201419}
 #hereDlg{width:min(440px,calc(100vw - 24px))}
 #hereDlg label{display:block;font-size:14px;margin:12px 0}#hereDlg input,#hereDlg select{display:block;width:100%;min-height:48px;margin-top:4px;padding:0 12px;font-size:16px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)}
+#hNames{display:flex;flex-wrap:wrap;gap:8px;margin:-4px 0 12px}#hNames:empty{display:none}#hereDlg #hNames .btn{width:auto;min-height:44px;margin:0;padding:0 16px;border-color:var(--line)}#hereDlg #hNames .btn[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#hName:invalid,#hName.need{border-color:var(--redt)}
 #hereTxt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border-radius:10px;padding:12px 14px;margin:0 0 12px;font-size:15px;min-height:92px}
 #hereDlg .btn{width:100%;min-height:52px;margin-bottom:8px}#hereDlg .btn:disabled{opacity:.45}#hereDlg p.mute{margin:6px 0 0;font-size:13px}
 </style>
@@ -251,8 +253,9 @@ dialog p{margin:8px 0 18px}dialog .two{margin:0}
 <div id="toast" role="status" hidden></div>
 <dialog id="dlg"><h2 id="dlgT"></h2><p id="dlgP"></p><div class="two"><button class="btn quiet" id="dlgN"></button><button class="btn main" id="dlgY"></button></div></dialog>
 <dialog id="hereDlg"><h2>いまここを知らせる</h2>
+  <label for="hName">だれが(名前)<input id="hName" maxlength="12" autocomplete="nickname" placeholder="例: ゆき"></label>
+  <div id="hNames" role="group" aria-label="前に使った名前"></div>
   <label for="hMsg">用件<select id="hMsg"></select></label>
-  <label for="hName">名前(なくてもOK)<input id="hName" maxlength="12" autocomplete="nickname" placeholder="例: ゆき"></label>
   <div id="hereTxt"></div>
   <button class="btn main" id="hSend" disabled>LINEなどで送る</button><button class="btn quiet" id="hCopy" disabled>文をコピー</button><button class="btn quiet" id="hNo">閉じる</button>
   <p class="mute">いまの位置を1回だけ伝えます。リンクを受け取った人は誰でも場所を見られます。けがや遭難のときは、スキー場のパトロールか110番・119番へ連絡してください。</p>

@@ -33,7 +33,7 @@ const Store = (() => {
   };
 })();
 let days = [], samples = [], pistes = [];
-const APP_VER = '7 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
+const APP_VER = '8 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
 const fresh = () => { const u = new URL(location.href); u.searchParams.set('u', Date.now()); location.replace(u.href); };
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data !== 'new-version') return; e.ports[0]?.postMessage(1); if (rec || !$('wxForm').hidden) stale = true; else fresh(); });
 for (const c of R.courses) { const a = c.g.map(p => p[0]), o = c.g.map(p => p[1]); c.box = [Math.min(...a), Math.min(...o), Math.max(...a), Math.max(...o)]; }
@@ -489,7 +489,14 @@ function hereText() {
   const u = `${location.origin}${location.pathname}#at-${hp.la.toFixed(5)}_${hp.lo.toFixed(5)}_${Math.round(hp.t / 1000).toString(36)}_${i}_${Math.round(hp.ac)}${n ? '_' + encodeURIComponent(n).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16)) : ''}`;
   return `【五竜】${n ? n + ': ' : ''}${MSG[i]}(${hm(hp.t)})\n${placeName(hp.la, hp.lo)}${hp.al == null ? '' : `・標高約${int(Math.round(hp.al / 10) * 10)}m`}${hp.ac > 100 ? `\n※位置はおおまかです(誤差 約${int(hp.ac)}m)` : ''}\n地図で見る\n${u}`;
 }
-function hereShow(m) { const t = hereText(); $('hereTxt').textContent = m || t; $('hSend').disabled = $('hCopy').disabled = !t; }
+let names = LS.get('names', LS.get('name', '') ? [LS.get('name', '')] : []); if (!Array.isArray(names)) names = []; // 使った名前(新しい順、最大6つ)
+function hereShow(m) {
+  const n = $('hName').value.trim(), t = hereText(); $('hName').classList.toggle('need', !n);
+  $('hereTxt').textContent = m || (n ? t : '名前を入れると送れます。だれの位置か、相手に伝わります。'); $('hSend').disabled = $('hCopy').disabled = !t || !n;
+  $('hNames').innerHTML = names.map(x => `<button type="button" class="btn" aria-pressed="${x === n}">${esc(x)}</button>`).join('');
+}
+$('hNames').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('hName').value = b.textContent; LS.set('name', b.textContent); hereShow(hp ? '' : '現在地を調べています…'); };
+function keepName() { const n = $('hName').value.trim(); if (!n) return; names = [n, ...names.filter(x => x !== n)].slice(0, 6); LS.set('names', names); LS.set('name', n); }
 $('hMsg').innerHTML = MSG.map(m => `<option>${m}</option>`).join(''); $('hName').value = LS.get('name', '');
 $('hMsg').onchange = () => hp && hereShow(); $('hName').oninput = () => { LS.set('name', $('hName').value.trim()); if (hp) hereShow(); };
 $('here').onclick = () => {
@@ -501,11 +508,11 @@ $('here').onclick = () => {
 };
 $('hNo').onclick = () => $('hereDlg').close(); $('hereDlg').onclose = () => { hSeq++; };
 $('hSend').onclick = async () => {
-  const text = hereText(); if (!text) return;
+  const text = hereText(); if (!text || !$('hName').value.trim()) return; keepName();
   if (!navigator.share) { window.open('https://line.me/R/share?text=' + encodeURIComponent(text), '_blank', 'noopener'); return; }
   try { await navigator.share({ text }); $('hereDlg').close(); } catch (e) { if (e.name !== 'AbortError') hereShow('共有画面を開けませんでした。「文をコピー」でLINEに貼り付けてください。\n\n' + text); }
 };
-$('hCopy').onclick = async () => { try { await navigator.clipboard.writeText(hereText()); $('hCopy').textContent = 'コピーしました'; setTimeout(() => $('hCopy').textContent = '文をコピー', 2000); } catch { $('hCopy').textContent = 'コピーできませんでした。文を長押ししてください'; } };
+$('hCopy').onclick = async () => { keepName(); try { await navigator.clipboard.writeText(hereText()); $('hCopy').textContent = 'コピーしました'; setTimeout(() => $('hCopy').textContent = '文をコピー', 2000); } catch { $('hCopy').textContent = 'コピーできませんでした。文を長押ししてください'; } };
 
 // 届いたリンクを開いたときの画面
 let mapAt, at = null, atIv;
@@ -514,11 +521,11 @@ function openAt(h) {
   if (!m || Math.abs(+m[1]) > 85 || Math.abs(+m[2]) > 180 || !(t > 1.6e12 && t < 1e13)) { toast('リンクが正しくありません'); location.hash = 'rec'; return; }
   try { n = decodeURIComponent(m[6] || '').slice(0, 12); } catch { }
   at = { la: +m[1], lo: +m[2], t, msg: MSG[+m[4]] || MSG[0], ac: +m[5], n };
-  $('atMsg').textContent = (n ? n + ': ' : '') + at.msg; $('atG').href = `https://www.google.com/maps?q=${at.la},${at.lo}`; $('atMe').hidden = TRIAL;
+  $('atMsg').textContent = (n || '名前なし') + ': ' + at.msg; $('atG').href = `https://www.google.com/maps?q=${at.la},${at.lo}`; $('atMe').hidden = TRIAL;
   $('atInfo').textContent = `${placeName(at.la, at.lo)}${at.ac > 30 ? `(誤差 約${int(at.ac)}m)` : ''}`;
   if (!mapAt) mapAt = makeMap('mapAt'); mapAt.invalidateSize(); mapAt.track.clearLayers();
   const g = [at.la, at.lo]; if (at.ac > 30) L.circle(g, { radius: at.ac, color: '#c4301c', weight: 1.5, fillOpacity: .1, interactive: false }).addTo(mapAt.track);
-  L.marker(g, { interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: `<div class="pin" style="transform:translate(-50%,-100%) translateY(8px);width:max-content"><b>${esc(n || at.msg)}</b><i></i></div>`, iconSize: [0, 0] }) }).addTo(mapAt.track);
+  L.marker(g, { interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: `<div class="pin" style="transform:translate(-50%,-100%) translateY(8px);width:max-content"><b>${esc(n || '名前なし')}</b><i></i></div>`, iconSize: [0, 0] }) }).addTo(mapAt.track);
   mapAt.setView(g, 16, { animate: false }); atWhen(); clearInterval(atIv); atIv = setInterval(atWhen, 20000);
 }
 function atWhen() {
