@@ -1,5 +1,5 @@
 // オフライン対応。アプリ本体を更新したら VER を上げる
-const VER = 'app-9', SHELL = ['./', 'index.html', 'app.js', 'engine.js', 'data.js', 'leaflet.js', 'leaflet.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const VER = 'app-10', SHELL = ['./', 'index.html', 'app.js', 'engine.js', 'data.js', 'leaflet.js', 'leaflet.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(VER).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil((async () => {
   const old = (await caches.keys()).filter(x => x.startsWith('app-') && x !== VER);

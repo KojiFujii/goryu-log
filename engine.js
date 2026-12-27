@@ -217,6 +217,34 @@ const Engine = (() => {
     }
     return [...seq].filter(e => e[1] >= Math.max(4, tot * .07)).map(e => e[0]).slice(0, 6);
   }
+  // 1本をコースごとの区間に分ける。コースから外れた所は n=null
+  function sections(r, s, list) {
+    const id = []; let last = null;
+    for (let i = s.a; i <= s.b; i++) {
+      const la = r.LA[i], lo = r.LO[i]; let bn = null, bd = 60, ld = 1e9;
+      for (const p of list) {
+        if (la < p.box[0] - .0007 || la > p.box[2] + .0007 || lo < p.box[1] - .0007 || lo > p.box[3] + .0007) continue;
+        const d = lineDist(p.g, la, lo); if (p.n === last) ld = Math.min(ld, d); if (d < bd) { bd = d; bn = p.n; }
+      }
+      if (last && ld < 60 && ld < bd + 15) bn = last; // コースが重なる所や合流では、直前のコースを優先する
+      id.push(bn); last = bn;
+    }
+    let g = []; id.forEach((n, k) => { const l = g[g.length - 1]; if (l && l.n === n) l.b = s.a + k; else g.push({ n, a: s.a + k, b: s.a + k }); });
+    const len = x => { let d = 0; for (let i = x.a + 1; i <= x.b; i++) if (r.H[i] > .6) d += r.S[i]; return d; };
+    for (;;) { // 短い切れ端は隣の区間へ入れる
+      let m = -1, ml = 80; g.forEach((x, i) => { const d = len(x); if (d < ml) { ml = d; m = i; } });
+      if (m < 0 || g.length < 2) break;
+      const x = g[m], p = g[m - 1], q = g[m + 1]; if (p && (!q || len(p) >= len(q))) p.b = x.b; else q.a = x.a;
+      g.splice(m, 1); for (let i = g.length - 1; i; i--) if (g[i].n === g[i - 1].n) { g[i - 1].b = g[i].b; g.splice(i, 1); }
+    }
+    return g.map((x, j) => {
+      let d = 0, mv = 0, mx = 0; // 境目の距離は後ろの区間に入れる
+      for (let i = j ? x.a : x.a + 1; i <= x.b; i++) if (r.H[i] > .6) { d += Math.hypot(r.S[i], r.Z[i] - r.Z[i - 1]); mv++; }
+      for (let i = x.a; i <= x.b; i++) { const a = Math.max(s.a, i - 1), b = Math.min(s.b, i + 1); let v = 0; for (let k = a; k <= b; k++) v += r.V[k]; mx = Math.max(mx, v / (b - a + 1)); } // 前後2秒でならした速度
+      if (s.at >= x.a && s.at <= x.b) mx = s.max; else mx = Math.min(mx, s.max);
+      const t = mv * STEP / 1000; return { ...x, dist: d, mov: t, max: mx, avg: t ? Math.min(mx, d / t) : 0, dz: r.Z[x.b] - r.Z[x.a] };
+    });
+  }
   function inside(g, la, lo) { let c = false; for (let i = 0, j = g.length - 1; i < g.length; j = i++) if ((g[i][0] > la) !== (g[j][0] > la) && lo < (g[j][1] - g[i][1]) * (la - g[i][0]) / (g[j][0] - g[i][0]) + g[i][1]) c = !c; return c; }
   function lineDist(g, la, lo) {
     const pr = projector(la, lo); let m = 1e9;
@@ -274,6 +302,6 @@ const Engine = (() => {
     }
     return out;
   }
-  return { VER, STEP, analyze, summary, courses, dist, sample, lineDist };
+  return { VER, STEP, analyze, summary, courses, sections, dist, sample, lineDist };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

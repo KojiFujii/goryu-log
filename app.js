@@ -33,7 +33,7 @@ const Store = (() => {
   };
 })();
 let days = [], samples = [], pistes = [];
-const APP_VER = '9 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
+const APP_VER = '10 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
 const fresh = () => { const u = new URL(location.href); u.searchParams.set('u', Date.now()); location.replace(u.href); };
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data !== 'new-version') return; e.ports[0]?.postMessage(1); if (rec || !$('wxForm').hidden) stale = true; else fresh(); });
 for (const c of R.courses) { const a = c.g.map(p => p[0]), o = c.g.map(p => p[1]); c.box = [Math.min(...a), Math.min(...o), Math.max(...a), Math.max(...o)]; }
@@ -41,6 +41,9 @@ function runName(s) {
   const c = Engine.courses(A.r, s, R.courses); if (c.length) return c.join(' → ');
   const m = (s.a + s.b) >> 1, o = R.other.find(x => A.r.LA[m] > x[1] && A.r.LO[m] > x[2] && A.r.LA[m] < x[3] && A.r.LO[m] < x[4]); return o ? o[0] : '';
 }
+const runShort = s => { const c = Engine.courses(A.r, s, R.courses); return c.length > 1 ? `${c[0]}から${c[c.length - 1]}へ` : runName(s) || `${hm(s.t0)} の滑走`; };
+function courseAt(la, lo) { let b = '', bd = 60; for (const c of R.courses) { const d = Engine.lineDist(c.g, la, lo); if (d < bd) { bd = d; b = c.n; } } return b; }
+const clock = s => { s = Math.max(0, Math.round(s)); const h = s / 3600 | 0, m = (s % 3600) / 60 | 0; return h ? `${h}:${p2(m)}:${p2(s % 60)}` : `${m}:${p2(s % 60)}`; };
 const inZone = p => p[1] > R.zone[0] && p[2] > R.zone[1] && p[1] < R.zone[2] && p[2] < R.zone[3];
 const calc = d => ({ ...Engine.analyze(d.pts, R.lifts, d).sum, out: !inZone(d.pts[d.pts.length >> 1]) }); // out: スキー場の外の記録(車での試し記録など)
 const shown = () => days.length ? days : samples;
@@ -146,8 +149,8 @@ async function flush() { if (!rec || rec.sim || !rec.buf.length) return; const b
 
 function begin(old) {
   rec = { pts: old || [], buf: [], t0: old ? old[0][0] : Date.now(), a: null, sim: null };
-  $('start').hidden = $('recNote').hidden = true; $('liveBox').hidden = false; $('recSub').textContent = hm(rec.t0) + 'から記録中';
-  $('vNow').textContent = '測位中'; $('vNow').parentNode.classList.add('na'); $('now').textContent = 'GPSを待っています'; tick(); fitLive();
+  $('start').hidden = $('recNote').hidden = true; $('liveBox').hidden = $('now').hidden = $('tBox').hidden = false; $('recSub').hidden = true; $('tVal').textContent = '0:00'; $('tLab').textContent = '記録時間'; gMax = gTop = 0; showGauge();
+  showV(null); $('now').textContent = 'GPSを待っています'; tick(); fitLive();
 }
 // 記録中の地図は、下のメニューに隠れない高さにする
 function fitLive() { if (!rec || $('rec').hidden) return; const t = $('mapRec').getBoundingClientRect().top + scrollY, n = document.querySelector('nav').offsetHeight; const h = Math.round(Math.max(170, innerHeight - t - n)), m = $('mapRec'); if (Math.abs(h - m.offsetHeight) < 3) return; m.style.minHeight = '0'; m.style.height = h + 'px'; mapRec.invalidateSize(); if (follow && rec.pts.length) mapRec.setView(dot.getLatLng(), mapRec.getZoom(), { animate: false }); }
@@ -171,21 +174,45 @@ function push(p) {
   const l = rec.pts[rec.pts.length - 1]; if (l && p[0] <= l[0]) return;
   rec.pts.push(p); rec.buf.push(p); rec.last = Date.now();
   const v = p[4] > 50 ? null : p[5] != null ? p[5] : l && p[0] - l[0] < 15000 ? Engine.dist(l, p) / ((p[0] - l[0]) / 1000) : 0;
-  $('vNow').textContent = v == null ? '測位中' : Math.round((v < .5 ? 0 : v) * 3.6); $('vNow').parentNode.classList.toggle('na', v == null);
+  showV(v); showT(p[0]);
   $('gps').textContent = rec.sim ? '模擬GPS' : `GPS ±${Math.round(p[4])}m`;
   if (rec.pts.length === 1 || $('now').textContent.includes('GPS') || $('now').textContent.includes('位置情報')) tick();
   dot.setLatLng([p[1], p[2]]).addTo(mapRec); if (follow && !$('rec').hidden) mapRec.setView([p[1], p[2]], Math.max(mapRec.getZoom(), 15), { animate: false });
 }
+// 速度の表示: 数字と丸い速度計を、押して切り替える
+let gMax = 0, gV = null, gTop = 0;
+function showV(v) {
+  gV = v == null ? null : Math.round((v < .5 ? 0 : v) * 3.6);
+  $('vNow').textContent = gV ?? '測位中'; $('vNow').classList.toggle('w', gV > 99); $('numBox').classList.toggle('na', gV == null);
+  if ($('gT')) { $('gT').textContent = gV ?? '測位中'; $('gT').setAttribute('font-size', gV == null ? 34 : gV > 99 ? 92 : 116); $('gN').style.transform = `rotate(${gA(gV || 0)}deg)`; }
+}
+const gA = v => 135 + Math.min(1, v / gMax) * 270;
+function drawGauge() {
+  const M = gTop > 78 ? 120 : 80; if (M !== gMax) {
+    gMax = M; let k = ''; const st = M / 40, pt = (r, a) => `${(r * Math.cos(a * Math.PI / 180)).toFixed(1)} ${(r * Math.sin(a * Math.PI / 180)).toFixed(1)}`;
+    for (let v = 0; v <= M; v += st) { const b = v % (M / 8) === 0, a = gA(v); k += `<path d="M${pt(b ? 133 : 141, a)}L${pt(152, a)}" stroke="${b ? '#fff' : '#8b827c'}" stroke-width="${b ? 4 : 2}"/>`; if (b) { const [x, y] = pt(112, a).split(' '); k += `<text x="${x}" y="${+y + 8}" font-size="24" fill="#fff">${v}</text>`; } }
+    $('gauge').innerHTML = `<svg viewBox="-165 -165 330 330" aria-hidden="true"><g font-family="Barlow Condensed,Roboto Condensed,sans-serif" font-weight="700" font-style="italic" text-anchor="middle"><circle r="165" fill="var(--line)"/><circle r="156" fill="#14110f"/>${k}<path id="gX" d="M150 -8L164 0L150 8Z" fill="#fff"/><path id="gN" d="M80 -5L153 -1.500V1.500L80 5Z" fill="#ff4b2b"/><text id="gT" y="40" font-size="116" font-weight="800" fill="#fff" x="-4"></text><text y="70" font-size="24" fill="#d8d1cc">km/h</text><text id="gB" y="122" font-size="22" fill="#d8d1cc"></text></g></svg>`;
+    showV(gV == null ? null : gV / 3.6);
+  }
+  $('gX').style.transform = `rotate(${gA(gTop)}deg)`; $('gX').style.display = gTop > 1 ? '' : 'none'; $('gB').textContent = gTop > 1 ? `MAX ${Math.round(gTop)}` : '';
+}
+function showGauge() { const g = !!set.gauge; $('gauge').hidden = !g; $('numBox').hidden = g; $('spdSw').textContent = g ? '数字にする' : '速度計にする'; if (g) drawGauge(); }
+$('spd').onclick = () => { set.gauge = !set.gauge; LS.set('set', set); showGauge(); fitLive(); };
+function showT(t) { if (!rec) return; $('tVal').textContent = clock((t - (rec.run0 || rec.t0)) / 1000); $('tLab').textContent = rec.run0 ? 'この1本' : '記録時間'; }
 function tick() {
   if (!rec) return;
   const a = rec.a = Engine.analyze(rec.pts, R.lifts, { off: rec.sim ? 0 : set.off }), s = a.sum, p = rec.pts[rec.pts.length - 1];
   const ls = a.segs[a.segs.length - 1], act = ls && a.r && p[0] - ls.t1 < 14000 ? ls : null;
   if (p) {
     const far = !inZone(p), r = a.r, nowH = r ? r.H[r.n - 1] : 0, rest = ls && ls.k === 'run' && p[0] - ls.t1 < 9e5;
-    $('now').textContent = !rec.sim && Date.now() - rec.last > 20000 ? 'GPSの更新が止まっています' : p[4] > 50 ? `GPSの精度が低いです(±${Math.round(p[4])}m)。距離はおおまかです` : act ? act.k === 'run' ? `滑走中 ${act.no || ''}本目` : act.k === 'lift' ? (act.n || 'リフト') + 'に乗車中' : '登り' : nowH > 1.2 ? '移動中' + (far ? '(白馬五竜の外)' : '') : rest ? `停止中(${ls.no || ''}本目の途中)` : far ? '白馬五竜の外です(記録はできます)' : '待機中';
+    $('now').textContent = !rec.sim && Date.now() - rec.last > 20000 ? 'GPSの更新が止まっています' : p[4] > 50 ? `GPSの精度が低いです(±${Math.round(p[4])}m)。距離はおおまかです` : act ? act.k === 'run' ? `滑走中 ${act.no || ''}本目` : act.k === 'lift' ? 'リフトに乗車中' : '登り' : nowH > 1.2 ? '移動中' + (far ? '(白馬五竜の外)' : '') : rest ? `停止中(${ls.no || ''}本目の途中)` : far ? '白馬五竜の外です(記録はできます)' : '待機中';
   }
+  const on = act && act.k === 'run', far1 = p && !inZone(p); rec.run0 = on ? act.t0 : 0; if (p) showT(p[0]);
+  $('recTitle').textContent = act && act.k === 'lift' ? act.n || '白馬五竜' : p && far1 ? 'スキー場の外' : (on && courseAt(p[1], p[2])) || '白馬五竜';
+  $('rnNo').textContent = on ? act.no || s.runs : s.runs; $('rnLab').textContent = on ? '本目' : '本'; gTop = Math.max(s.max, far1 ? s.mmax : 0) * 3.6; if (set.gauge) drawGauge();
   const z = a.r && a.r.has ? int(a.r.Z[a.r.n - 1]) : p && p[3] != null ? int(p[3] + (rec.sim ? 0 : set.off)) : '–';
-  $('liveTiles').innerHTML = [[s.runs, '滑走本数'], [int(s.vert) + 'm', '滑走標高差'], ...(p && !inZone(p) ? [[km(s.move) + 'km', '移動距離'], [Math.round(Math.max(s.max, s.mmax) * 3.6), '最高 km/h']] : [[km(s.dist) + 'km', '滑走距離'], [Math.round(s.max * 3.6), '最高 km/h']]), [z === '–' ? z : z + 'm', '現在の標高'], [p ? dur(Math.max(0, p[0] - rec.t0) / 1000).replace(/(\d分)\d+秒/, '$1') : '0分', '経過']].map(([v, l]) => `<div><b class="n">${v}</b><small>${l}</small></div>`).join('');
+  const T = (v, u, l) => `<div><b class="n">${v}<small> ${u}</small></b><small>${l}</small></div>`, el = p ? Math.max(0, p[0] - rec.t0) / 6e4 | 0 : 0;
+  $('liveTiles').innerHTML = `<div class="sl"><div><span>最高</span><b class="n">${Math.round(gTop)}<small> km/h</small></b></div><div><span>標高</span><b class="n">${z}${z === '–' ? '' : '<small> m</small>'}</b></div></div><div class="tiles">${T(int(s.vert), 'm', '滑走標高差')}${far1 ? T(km(s.move), 'km', '移動距離') : T(km(s.dist), 'km', '滑走距離')}${T(`${el / 60 | 0}:${p2(el % 60)}`, '', '経過')}</div>`;
   $('darkTxt').textContent = `${hm(p ? p[0] : Date.now())}  ${s.runs}本  ${km(s.dist)}km`;
   if (a.r && !$('rec').hidden) drawTrack(mapRec.track, a); fitLive();
 }
@@ -198,7 +225,7 @@ async function stop() {
   const ok = await store(r.pts, r.sim ? { demo: 1, off: 0, memo: '模擬GPSで作った記録' } : { off: set.off });
   if (!ok && r.pts.length > 4) return;
   rec = null; if (!r.sim) await Store.liveClear();
-  $('start').hidden = false; $('recNote').hidden = TRIAL; $('liveBox').hidden = true; $('recSub').textContent = 'スキー場のリフト位置を表示中'; $('gps').textContent = 'GPS 未使用';
+  $('start').hidden = false; $('recNote').hidden = TRIAL; $('liveBox').hidden = $('now').hidden = $('tBox').hidden = true; $('recSub').hidden = false; $('recTitle').textContent = '白馬五竜'; $('gps').textContent = 'GPS 未使用';
   $('mapRec').style.height = $('mapRec').style.minHeight = ''; mapRec.track.clearLayers(); dot.remove(); mapRec.invalidateSize(); mapRec.fitBounds(R.bounds);
   if (ok) location.hash = 'day-' + ok.id; else toast('記録が短すぎるため保存しませんでした');
   if (stale) fresh();
@@ -245,7 +272,7 @@ function renderLog() {
   $('logNote').textContent = demo && D.length ? '表示中はサンプル(架空の滑走)です。最初の記録を保存すると消えます。' : '';
   $('list').innerHTML = D.length ? D.map(d => {
     const t = new Date(d.t0), s = d.sum;
-    return `<button class="day" data-id="${esc(d.id)}"${picking ? ` aria-pressed="${picked.has(d.id)}"` : ''}>${picking ? '<span class="ck"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg></span>' : ''}<span class="d">${t.getMonth() + 1}/${t.getDate()}<small>${t.getFullYear()} ${WD[t.getDay()]}</small></span><span><strong>${s.runs ? `${s.runs}本 ・ ${km(s.dist)}km` : `移動 ${s.move < 1000 ? int(s.move) + 'm' : km(s.move) + 'km'}`}</strong><span class="m">最高 ${kmh(s.runs ? s.max : s.mmax)}km/h ・ ${hm(d.t0)}–${hm(d.t1)}${d.demo && !demo ? ' ・ 模擬' : s.out ? ' ・ スキー場の外' : ''}</span>${wxLine(d) ? `<span class="m" style="display:block">${esc(wxLine(d))}</span>` : ''}</span><span class="v">${int(s.vert)}<small>m</small></span></button>`;
+    return `<button class="day" data-id="${esc(d.id)}"${picking ? ` aria-pressed="${picked.has(d.id)}"` : ''}>${picking ? '<span class="ck"><svg viewBox="0 0 24 24"><path d="M4 12.5l5.5 5.5L20 6.5"/></svg></span>' : ''}<span class="d">${t.getMonth() + 1}/${t.getDate()}<small>${t.getFullYear()} ${WD[t.getDay()]}</small></span><span><strong>${s.runs ? `${s.runs}本 ・ ${km(s.dist)}km` : `移動 ${s.move < 1000 ? int(s.move) + 'm' : km(s.move) + 'km'}`}</strong><span class="m"><span style="margin-right:.7em">最高 ${kmh(s.runs ? s.max : s.mmax)}km/h</span><span>${hm(d.t0)}–${hm(d.t1)}</span>${d.demo && !demo ? ' ・ 模擬' : s.out ? ' ・ スキー場の外' : ''}</span>${wxLine(d) ? `<span class="m" style="display:block">${esc(wxLine(d))}</span>` : ''}</span><span class="v">${int(s.vert)}<small>m</small></span></button>`;
   }).join('') : `<div class="empty"><h2>まだ記録がありません</h2><p class="mute">ゲレンデで「記録を始める」を押すと、ここに1日ずつ残ります。</p><button class="btn" id="showS">サンプルを見る</button></div>`;
   if ($('showS')) $('showS').onclick = () => { makeSamples(); renderLog(); };
 }
@@ -359,17 +386,33 @@ $('wxForm').onsubmit = async e => {
 const NAME = s => s.k === 'lift' ? s.n || 'リフト(名称不明)' : s.k === 'hike' ? '登り' : s.k === 'move' ? '移動' : `滑走 ${s.no || ''}`;
 function openDay(id) {
   const d = days.concat(samples).find(x => x.id === id); if (!d) { location.hash = 'log'; return; }
-  if (cur !== d) sel = null; cur = d; A = Engine.analyze(d.pts, R.lifts, d); pause();
+  if (cur !== d) { sel = null; tab = 'sum'; } cur = d; A = Engine.analyze(d.pts, R.lifts, d); pause();
   const t = new Date(d.t0); $('dayTitle').textContent = `${t.getMonth() + 1}月${t.getDate()}日(${WD[t.getDay()]})`; $('dayTag').textContent = d.demo ? 'サンプル' : ''; $('memo').value = d.memo || '';
-  if (!mapDay) { mapDay = makeMap('mapDay'); mark = me(); } mapDay.invalidateSize(); renderDay();
+  if (!mapDay) { mapDay = makeMap('mapDay'); mark = me(); } showTab(); mapDay.invalidateSize(); renderDay();
   $('wxForm').hidden = true; renderWx(); if (!d.wx && !d.wxErr) loadWx(d);
 }
+// まとめ / 分析 の切り替え。分析は1本を選んだ状態から始める
+let tab = 'sum';
+function showTab() { const a = tab === 'ana'; $('day').classList.toggle('ana', a); $('ana').hidden = !a; $('sumBox').hidden = a; $('tabS').setAttribute('aria-selected', !a); $('tabA').setAttribute('aria-selected', a); }
+const runsOf = () => A.segs.filter(s => s.k === 'run' && !s.x);
+function setTab(t, t0) {
+  pause(); tab = t; const L = runsOf();
+  if (t0) sel = t0; else if (t === 'sum') sel = null; else if (!L.some(s => s.t0 === sel)) sel = L.length ? L.reduce((a, s) => s.max > a.max ? s : a).t0 : null;
+  showTab(); mapDay.invalidateSize(); renderSegs(); focusSeg(true); if (t === 'ana') { const c = $('chips').querySelector('[aria-pressed=true]'); if (c) $('chips').scrollLeft = c.offsetLeft - $('chips').offsetLeft - 60; }
+  const y = document.querySelector('.tabs').getBoundingClientRect().top + scrollY - 8; if (t === 'ana') scrollTo(0, y); else if (scrollY > y) scrollTo(0, y);
+}
+$('tabS').onclick = () => tab !== 'sum' && setTab('sum'); $('tabA').onclick = () => tab !== 'ana' && setTab('ana');
+$('chips').onclick = e => { const b = e.target.closest('button'); if (!b) return; pause(); sel = +b.dataset.t || null; focusSeg(true); };
+$('rank').onclick = e => { const b = e.target.closest('button'); if (b) setTab('ana', +b.dataset.t); };
 function renderDay() {
   const s = A.sum, rest = Math.max(0, s.tAll - s.tRun - s.tLift);
   $('dayBig').innerHTML = !A.segs.length ? big([s.move < 1000 ? [int(s.move), 'm', '移動距離'] : [km(s.move), 'km', '移動距離'], [Math.max(1, Math.round(s.tAll / 60)), '分', '記録時間'], [kmh(s.mmax), 'km/h', '最高速度']]) : big([[s.runs, '本', '滑走本数'], [km(s.dist), 'km', '滑走距離'], [int(s.vert), 'm', '滑走標高差'], [kmh(s.max), 'km/h', '最高速度'], [kmh(s.tRun ? s.dist / s.tRun : 0), 'km/h', '平均速度'], [km(s.best), 'km', '最長の1本'], [s.hi == null ? '–' : int(s.hi), 'm', '最高地点'], [Object.values(s.lifts).reduce((a, b) => a + b, 0), '回', 'リフト']]);
   const sh = [[s.tRun, 'var(--red)', '滑走'], [s.tLift, 'var(--lift)', 'リフト'], [rest, 'var(--line)', '待ち・休憩']], T = s.tAll || 1;
   $('share').innerHTML = sh.map(x => `<i style="width:${x[0] / T * 100}%;background:${x[1]}"></i>`).join('');
   $('shareKey').innerHTML = sh.map(x => `<span><b style="color:${x[2] === '待ち・休憩' ? 'var(--mute)' : x[1] === 'var(--red)' ? 'var(--redt)' : x[1]}">${x[2]}</b> ${dur(x[0])}</span>`).join('');
+  $('hero2').innerHTML = s.runs ? `<b class="n">${int(s.vert)}<small> m</small></b><p>滑った標高差 ・ ${s.runs}本 ・ ${km(s.dist)}km</p>` : `<b class="n">${s.move < 1000 ? int(s.move) + '<small> m</small>' : km(s.move) + '<small> km</small>'}</b><p>移動した距離</p>`;
+  const top = runsOf().sort((a, b) => b.max - a.max).slice(0, 5); $('rankBox').hidden = top.length < 2;
+  $('rank').innerHTML = top.map((x, i) => `<button data-t="${x.t0}"><b class="n">${i + 1}</b><span><strong>${esc(runShort(x))}</strong><small>${x.no}本目 ・ ${hm(x.t0)}</small></span><b class="n">${kmh(x.max)}</b></button>`).join('');
   renderSegs(); focusSeg(true);
 }
 const big = a => a.map(([v, u, l]) => `<div><b class="n">${v}<small> ${u}</small></b><span>${l}</span></div>`).join('');
@@ -377,10 +420,11 @@ function renderSegs() {
   const mx = Math.max(1, ...A.segs.filter(s => s.k === 'run').map(s => s.max));
   $('segs').innerHTML = A.segs.map((s, i) => {
     const on = sel === s.t0, run = s.k === 'run', c = run ? runName(s) : '';
-    return `<div class="s ${s.k}${on ? ' on' : ''}${s.x ? ' x' : ''}"><b>${run ? s.no || '–' : '↑'}</b><button class="o" data-i="${i}" aria-expanded="${on}"><span class="t"><span>${esc(run ? c || `${hm(s.t0)} の滑走` : NAME(s))}</span><span class="n">${run ? kmh(s.max) + ' km/h' : dur(s.dur)}</span></span><span class="q">${run ? `${c ? hm(s.t0) + ' ・ ' : ''}${s.dist < 1000 ? int(s.dist) + 'm' : km(s.dist) + 'km'} ・ 標高差 ${int(Math.abs(s.dz))}m ・ ${dur(s.mov)}${s.dur - s.mov > 45 ? `(ほか停止${dur(s.dur - s.mov)})` : ''}` : `${hm(s.t0)} ・ ${int(s.dz)}m上昇`}${s.est ? ' ・ 一部推定' : ''}${s.x ? ' ・ 集計外' : ''}</span>${run ? `<i style="width:${s.max / mx * 100}%"></i>` : ''}</button>${on ? `<div class="more">${run ? `<div><b class="n">${kmh(s.avg)}</b>平均 km/h</div><div><b class="n">${s.deg.toFixed(0)}°</b>平均斜度</div>` : `<div><b class="n">${int(s.dist)}m</b>乗車距離</div>`}<div><b class="n">${Math.round(s.hi)}→${Math.round(s.lo)}</b>${run ? '標高 m' : '上→下 m'}</div><button class="btn quiet" data-x="${i}">${s.x ? '集計に戻す' : '集計から外す'}</button></div>` : ''}</div>`;
+    return `<div class="s ${s.k}${on ? ' on' : ''}${s.x ? ' x' : ''}"><b>${run ? s.no || '–' : '↑'}</b><button class="o" data-i="${i}" aria-expanded="${on}"><span class="t"><span>${esc(run ? c || `${hm(s.t0)} の滑走` : NAME(s))}</span><span class="n">${run ? kmh(s.max) + ' km/h' : dur(s.dur)}</span></span><span class="q">${run ? `${c ? hm(s.t0) + ' ・ ' : ''}${s.dist < 1000 ? int(s.dist) + 'm' : km(s.dist) + 'km'} ・ 標高差 ${int(Math.abs(s.dz))}m ・ ${dur(s.mov)}${s.dur - s.mov > 45 ? `(ほか停止${dur(s.dur - s.mov)})` : ''}` : `${hm(s.t0)} ・ ${int(s.dz)}m上昇`}${s.est ? ' ・ 一部推定' : ''}${s.x ? ' ・ 集計外' : ''}</span>${run ? `<i style="width:${s.max / mx * 100}%"></i>` : ''}</button>${on ? `<div class="more">${run ? `<div><b class="n">${kmh(s.avg)}</b>平均 km/h</div><div><b class="n">${s.deg.toFixed(0)}°</b>平均斜度</div>` : `<div><b class="n">${int(s.dist)}m</b>乗車距離</div>`}<div><b class="n">${Math.round(s.hi)}→${Math.round(s.lo)}</b>${run ? '標高 m' : '上→下 m'}</div>${run && !s.x ? `<button class="btn" data-g="${s.t0}">この1本を分析</button>` : ''}<button class="btn quiet" data-x="${i}">${s.x ? '集計に戻す' : '集計から外す'}</button></div>` : ''}</div>`;
   }).join('') || `<p class="mute">${!A.r ? '位置を受信できなかったため、軌跡がありません。' : A.r.rough ? '滑走とリフトは見つかりませんでした。GPSの精度が低いため、おおまかな移動の軌跡だけを表示しています。' : '滑走とリフトは見つかりませんでした。移動の軌跡を表示しています。'}</p>`;
 }
 $('segs').onclick = async e => {
+  const an = e.target.closest('[data-g]'); if (an) return setTab('ana', +an.dataset.g);
   const x = e.target.closest('[data-x]'), o = e.target.closest('[data-i]');
   if (x) {
     const s = A.segs[x.dataset.x]; cur.ex = s.x ? cur.ex.filter(t => Math.abs(t - s.t0) >= 20000) : [...(cur.ex || []), s.t0];
@@ -393,23 +437,62 @@ function focusSeg(fit) {
   for (const g of parts(A, s)) for (let i = g.a; i <= g.b; i++) seq.push([i, g]);
   const b = drawTrack(mapDay.track, A, s); pos = 0;
   if (fit) { const c = b || (s ? L.latLngBounds([[A.r.LA[s.a], A.r.LO[s.a]], [A.r.LA[s.b], A.r.LO[s.b]]]) : null); mapDay.fitBounds(c || R.bounds, { padding: [22, 22], maxZoom: A.segs.length ? 17 : 19, animate: false }); }
-  drawProfile(); seek(0);
+  scale(s); drawProfile(); if (tab === 'ana') drawAna(s); seek(0);
 }
-let px = null;
+// 横軸の位置 U(0〜1)。1本を分析するときは滑った距離、それ以外は時間(待ち時間は飛ばす)
+let U = [], V3 = [], D1 = 0, secs = [];
+function scale(s) {
+  const n = seq.length, r = A.r; U = []; D1 = 0; V3 = seq.map(([i, g]) => { let t = 0, c = 0; for (let j = Math.max(g.a, i - 1); j <= Math.min(g.b, i + 1); j++) { t += r.V[j]; c++; } return t / c; }); // 前後2秒でならした速度
+  if (tab === 'ana' && s && s.k === 'run') { for (let k = 0; k < n; k++) { const i = seq[k][0]; if (k && r.H[i] > .6) D1 += Math.hypot(r.S[i], r.Z[i] - r.Z[i - 1]); U.push(D1); } if (D1 > 0) U = U.map(v => v / D1); }
+  if (!(D1 > 0)) U = seq.map((_, k) => k / Math.max(1, n - 1));
+}
+const toK = u => { let a = 0, b = U.length - 1; while (a < b) { const m = (a + b) >> 1; if (U[m] < u) a = m + 1; else b = m; } return a && u - U[a - 1] < U[a] - u ? a - 1 : a; };
+const seekU = u => seek(toK(Math.max(0, Math.min(1, u))) / Math.max(1, seq.length - 1));
 function drawProfile() {
   const el = $('prof'), w = el.clientWidth || 340, h = 110; el.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  if (!seq.length || !A.r.has) { el.innerHTML = `<text x="0" y="60" fill="var(--mute)" font-size="14">${seq.length ? '標高データがありません' : ''}</text>`; px = null; return; }
+  if (!seq.length || !A.r.has) { el.innerHTML = `<text x="0" y="60" fill="var(--mute)" font-size="14">${seq.length ? '標高データがありません' : ''}</text>`; return; }
   const Z = A.r.Z; let lo = 1e9, hi = -1e9; for (const [i] of seq) { lo = Math.min(lo, Z[i]); hi = Math.max(hi, Z[i]); }
-  if (hi - lo < 40) hi = lo + 40; const y = z => 20 + (hi - z) / (hi - lo) * (h - 34), n = seq.length, step = Math.max(1, n / w * 1.2 | 0); px = k => k / Math.max(1, n - 1) * w;
-  let out = '', k = 0;
-  while (k < n) { const g = seq[k][1]; let e = k; while (e < n - 1 && seq[e + 1][1] === g) e++; let d = `M${px(k).toFixed(1)} ${h}`; for (let i = k; i < e; i += step) d += `L${px(i).toFixed(1)} ${y(Z[seq[i][0]]).toFixed(1)}`; d += `L${px(e).toFixed(1)} ${y(Z[seq[e][0]]).toFixed(1)}L${px(e).toFixed(1)} ${h}Z`; out += `<path d="${d}" fill="${g.k === 'run' ? 'var(--red)' : 'var(--lift)'}" opacity="${g.k === 'run' ? 1 : .38}"/>`; k = e + 1; }
-  el.innerHTML = out + `<text x="0" y="13" font-size="13" fill="var(--mute)">標高 ${int(lo)}–${int(hi)}m</text><line id="cur" y1="18" y2="${h}" stroke="var(--ink)" stroke-width="2"/>`;
+  if (hi - lo < 40) hi = lo + 40; const y = z => 20 + (hi - z) / (hi - lo) * (h - 34), n = seq.length, step = Math.max(1, n / w * 1.2 | 0), px = k => U[k] * w;
+  let out = '', def = '', k = 0;
+  while (k < n) {
+    const g = seq[k][1]; let e = k; while (e < n - 1 && seq[e + 1][1] === g) e++; const run = g.k === 'run' || g.k === 'move', x0 = px(k), x1 = Math.max(x0 + .5, px(e));
+    let d = `M${x0.toFixed(1)} ${h}`; for (let i = k; i < e; i += step) d += `L${px(i).toFixed(1)} ${y(Z[seq[i][0]]).toFixed(1)}`; d += `L${x1.toFixed(1)} ${y(Z[seq[e][0]]).toFixed(1)}L${x1.toFixed(1)} ${h}Z`;
+    if (run) { let q = ''; const m = Math.max(2, Math.min(40, (x1 - x0) / 5 | 0)); for (let j = 0; j <= m; j++) q += `<stop offset="${(j / m).toFixed(3)}" stop-color="${RAMP[bin(V3[k + Math.round((e - k) * j / m)])]}"/>`; def += `<linearGradient id="p${k}">${q}</linearGradient>`; }
+    out += `<path d="${d}" fill="${run ? `url(#p${k})` : 'var(--lift)'}" opacity="${run ? 1 : .32}"/>`; k = e + 1;
+  }
+  el.innerHTML = `<defs>${def}</defs>${out}<text x="0" y="13" font-size="13" fill="var(--mute)">標高 ${int(lo)}–${int(hi)}m</text><line class="cl" y1="18" y2="${h}" stroke="var(--ink)" stroke-width="2"/>`;
 }
+// 分析: 速度と標高を同じ横軸に並べる
+function drawAna(s) {
+  const L = runsOf(), r = A.r, n = seq.length, run = s && s.k === 'run'; secs = [];
+  $('chips').hidden = !L.length; $('chips').innerHTML = `<button aria-pressed="${!run}">全体</button>` + L.map(x => `<button data-t="${x.t0}" aria-pressed="${x === s}" aria-label="${x.no}本目"><b class="n">${x.no}</b></button>`).join('');
+  $('charts').hidden = !n; $('secT').hidden = $('sec').hidden = !run; $('secN').textContent = !n ? '位置を受信できなかったため、グラフがありません。' : run ? '' : L.length ? '番号を選ぶと、1本ごとの詳しいグラフと区間記録が出ます。全体のグラフは、待ち時間を省いています。' : '滑走が見つからなかったため、移動全体のグラフを表示しています。';
+  if (!n) return; const w = $('cS').clientWidth || 340, st = Math.max(1, n / w | 0), X = k => (U[k] * w).toFixed(1);
+  if (run) secs = Engine.sections(r, s, R.courses);
+  const bands = h => { let o = ''; if (run) { for (const q of secs.slice(1)) { const x = X(q.a - s.a); o += `<path d="M${x} 0V${h}" stroke="#6b625c" stroke-dasharray="3 4"/>`; } } else { let k = 0; while (k < n) { const g = seq[k][1]; let e = k; while (e < n - 1 && seq[e + 1][1] === g) e++; if (g.k !== 'run' && g.k !== 'move') o += `<rect x="${X(k)}" width="${(X(e) - X(k)).toFixed(1)}" height="${h}" fill="#a897cf" opacity=".2"/>`; k = e + 1; } } return o; };
+  const curve = (f, h) => { let d = `M${X(0)} ${f(0)}`; for (let k = st; k < n; k += st) d += `L${X(k)} ${f(k)}`; return [d + `L${X(n - 1)} ${f(n - 1)}`, h]; };
+  const grid = (vs, y, u = '') => vs.map(v => `<path d="M0 ${y(v)}H${w}" stroke="#3b342f"/><text x="0" y="${y(v) - 4}" font-size="13" fill="#cfc8c4" stroke="#14110f" stroke-width="3" paint-order="stroke">${v}${u}</text>`).join('');
+  const tk = run ? (() => { const o = [], q = D1 > 6000 ? 2000 : D1 > 1800 ? 1000 : D1 > 700 ? 500 : 200; for (let d = 0; d < D1 * .93; d += q) o.push([d / D1, d ? q % 1000 ? int(d) + 'm' : d / 1000 + 'km' : '0']); return o; })() : [0, .33, .66].map(u => [u, hm(r.T[seq[toK(u)][0]])]);
+  let vm = 20; for (const v of V3) vm = Math.max(vm, v * 3.6); if (run) vm = Math.max(vm, s.max * 3.6); const H = 124, B = 122, ys = v => (B - v / (vm * 1.1) * (B - 14)).toFixed(1), g = vm > 90 ? 40 : vm > 45 ? 20 : 10, gs = []; for (let v = g; v < vm * 1.02; v += g) gs.push(v);
+  const [c1] = curve(k => ys(V3[k] * 3.6)), S = $('cS'); S.setAttribute('viewBox', `0 0 ${w} ${H}`);
+  let peak = ''; if (run) { const k = Math.max(0, Math.min(n - 1, s.at - s.a)), x = +X(k), y = +ys(V3[k] * 3.6), l = x > w - 60 ? 'end' : x < 60 ? 'start' : 'middle'; peak = `<circle cx="${x}" cy="${y}" r="5" fill="#fff"/><text x="${x}" y="${Math.max(12, y - 10)}" text-anchor="${l}" font-size="14" font-weight="700" fill="#fff" stroke="#14110f" stroke-width="4" paint-order="stroke">最高 ${kmh(s.max)}</text>`; }
+  S.innerHTML = `<defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#ff4b2b" stop-opacity=".55"/><stop offset="1" stop-color="#ff4b2b" stop-opacity=".04"/></linearGradient></defs>${bands(H)}<path d="${c1}L${w} ${B}L0 ${B}Z" fill="url(#sg)"/>${grid(gs, ys)}<path d="${c1}" fill="none" stroke="#ff5a3c" stroke-width="2.5" stroke-linejoin="round"/>${peak}<line class="cl" y2="${H}" stroke="#fff" stroke-width="2"/>`;
+  const Zs = $('cZ'), h2 = 104, b2 = 82; Zs.setAttribute('viewBox', `0 0 ${w} ${h2}`); let ax = tk.map(([u, t]) => `<text x="${(u * w).toFixed(1)}" y="${h2 - 4}" font-size="13" fill="#cfc8c4" text-anchor="${u ? 'middle' : 'start'}">${t}</text>`).join('');
+  if (r.has) {
+    let lo = 1e9, hi = -1e9; for (const [i] of seq) { lo = Math.min(lo, r.Z[i]); hi = Math.max(hi, r.Z[i]); } if (hi - lo < 40) hi = lo + 40; const yz = z => (10 + (hi - z) / (hi - lo) * (b2 - 14)).toFixed(1), q = [20, 50, 100, 200, 300, 500].find(v => v >= (hi - lo) / 3.6) || 1000, zs = []; for (let z = Math.ceil((lo + 5) / q) * q; z < hi - (hi - lo) * .12; z += q) zs.push(z);
+    const [c2] = curve(k => yz(r.Z[seq[k][0]])); ax = `${bands(b2)}${grid(zs, yz)}<path d="${c2}L${w} ${b2}L0 ${b2}Z" fill="#fff" opacity=".1"/><path d="${c2}" fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>` + ax;
+  } else ax += '<text x="0" y="46" font-size="14" fill="#b8aca5">標高データがありません</text>';
+  Zs.innerHTML = ax + `<line class="cl" y2="${b2}" stroke="#fff" stroke-width="2"/>`;
+  if (run) { const mx = Math.max(...secs.map(q => q.max)); $('sec').innerHTML = `<thead><tr><th>区間</th><th>距離</th><th>時間</th><th>平均</th><th>最高</th></tr></thead><tbody>${secs.map((q, i) => `<tr><th><button data-k="${i}">${esc(q.n || 'コース外')}</button></th><td>${q.dist < 995 ? int(q.dist / 10) * 10 + 'm' : (q.dist / 1000).toFixed(2) + 'km'}</td><td>${clock(q.mov)}</td><td>${(q.avg * 3.6).toFixed(0)}</td><td${q.max === mx ? ' class="mx"' : ''}>${kmh(q.max)}</td></tr>`).join('')}</tbody>`; $('secN').textContent = '区間名を押すと、その始まりへ移動します。平均と最高は km/h。止まっていた時間は含みません。'; }
+}
+$('sec').onclick = e => { const b = e.target.closest('[data-k]'); if (b && seq.length > 1) { pause(); seek((secs[b.dataset.k].a - seq[0][0]) / (seq.length - 1)); } };
 function seek(p) {
   if (!seq.length) { $('read').textContent = ''; mark.remove(); return; }
-  pos = Math.max(0, Math.min(1, p)); const k = Math.round(pos * (seq.length - 1)), [i, g] = seq[k], r = A.r;
-  mark.setLatLng([r.LA[i], r.LO[i]]).addTo(mapDay); $('seek').value = pos * 1000; const c = $('cur'); if (c && px) { c.setAttribute('x1', px(k)); c.setAttribute('x2', px(k)); }
-  $('read').innerHTML = `${esc(NAME(g))}<br><b class="n">${hm(r.T[i])}</b> ・ <b class="n">${kmh(r.V[i])}</b> km/h${r.has ? ` ・ <b class="n">${int(r.Z[i])}</b> m` : ''}`;
+  pos = Math.max(0, Math.min(1, p)); const k = Math.round(pos * (seq.length - 1)), [i, g] = seq[k], r = A.r, ana = tab === 'ana', v = V3[k];
+  mark.setLatLng([r.LA[i], r.LO[i]]).addTo(mapDay); $('seek').value = U[k] * 1000;
+  for (const el of ana ? [$('cS'), $('cZ')] : [$('prof')]) { const c = el.querySelector('.cl'); if (c) { const x = U[k] * el.viewBox.baseVal.width; c.setAttribute('x1', x); c.setAttribute('x2', x); } }
+  let q = null; if (ana) { $('charts').setAttribute('aria-valuenow', Math.round(U[k] * 100)); $('charts').setAttribute('aria-valuetext', `時速${kmh(v)}キロ、標高${Math.round(r.Z[i])}メートル`); q = secs.findIndex(x => i >= x.a && i <= x.b); $('vS').textContent = kmh(v); $('vZ').textContent = r.has ? int(r.Z[i]) : '–'; [...$('sec').querySelectorAll('tbody tr')].forEach((e, j) => e.classList.toggle('on', j === q)); q = secs[q]; }
+  $('read').innerHTML = `${esc(NAME(g))}${q && q.n ? ' ・ ' + esc(q.n) : ''}<br>${D1 > 0 ? `<b class="n">${(U[k] * D1 / 1000).toFixed(2)}</b> km地点 ・ ` : ''}<b class="n">${hm(r.T[i])}</b>${ana ? '' : ` ・ <b class="n">${kmh(v)}</b> km/h${r.has ? ` ・ <b class="n">${int(r.Z[i])}</b> m` : ''}`}`;
 }
 const PLAY = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l14 8-14 8z"/></svg>', PAUSE = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
 function pause() { cancelAnimationFrame(playing); playing = 0; $('play').innerHTML = PLAY; $('play').setAttribute('aria-label', 'リプレイを再生'); }
@@ -422,8 +505,13 @@ $('play').onclick = () => {
   const f = t => { seek(pos + (t - last) / 1000 / total); last = t; if (!mapDay.getBounds().pad(-.1).contains(mark.getLatLng())) mapDay.panTo(mark.getLatLng(), { animate: false }); if (pos >= 1) pause(); else playing = requestAnimationFrame(f); };
   playing = requestAnimationFrame(f);
 };
-$('seek').oninput = e => { pause(); seek(e.target.value / 1000); };
-{ const m = e => { const b = $('prof').getBoundingClientRect(); pause(); seek((e.clientX - b.left) / b.width); }; $('prof').onpointerdown = e => { $('prof').setPointerCapture(e.pointerId); m(e); }; $('prof').onpointermove = e => { if (e.buttons) m(e); }; }
+$('seek').oninput = e => { pause(); seekU(e.target.value / 1000); };
+for (const id of ['prof', 'charts']) { // グラフを指でなぞる
+  const el = $(id), m = e => { const b = (id === 'prof' ? el : $('cS')).getBoundingClientRect(); pause(); seekU((e.clientX - b.left) / b.width); };
+  el.onpointerdown = e => { el.setPointerCapture(e.pointerId); m(e); }; el.onpointermove = e => { if (e.buttons) m(e); };
+}
+$('charts').onkeydown = e => { const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]; if (!d || seq.length < 2) return; e.preventDefault(); pause(); seek(pos + d * Math.max(1, seq.length / 100 | 0) / (seq.length - 1)); };
+addEventListener('resize', () => { if (!$('day').hidden && cur && A) { const p = pos, s = A.segs.find(x => x.t0 === sel); drawProfile(); if (tab === 'ana') drawAna(s); seek(p); } });
 $('back').onclick = () => location.hash = 'log';
 $('memo').onchange = async e => { cur.memo = e.target.value; if (!samples.includes(cur)) await Store.put(cur).catch(() => toast('保存できませんでした')); };
 $('del').onclick = async () => {
@@ -591,7 +679,6 @@ function route() {
   const c = LS.get('pistes', null); if (c) pistes = c.p;
   addEventListener('hashchange', route); route();
   new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); matchMedia('(prefers-color-scheme:dark)').addEventListener('change', redraw);
-  const ro = new ResizeObserver(() => { if (cur && !$('day').hidden) { drawProfile(); seek(pos); } }); ro.observe($('prof'));
   if (!TRIAL) {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
     const l = await Store.live().catch(() => []);
