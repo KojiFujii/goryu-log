@@ -33,7 +33,7 @@ const Store = (() => {
   };
 })();
 let days = [], samples = [], pistes = [];
-const APP_VER = '6 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
+const APP_VER = '7 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
 const fresh = () => { const u = new URL(location.href); u.searchParams.set('u', Date.now()); location.replace(u.href); };
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data !== 'new-version') return; e.ports[0]?.postMessage(1); if (rec || !$('wxForm').hidden) stale = true; else fresh(); });
 for (const c of R.courses) { const a = c.g.map(p => p[0]), o = c.g.map(p => p[1]); c.box = [Math.min(...a), Math.min(...o), Math.max(...a), Math.max(...o)]; }
@@ -471,6 +471,69 @@ function renderSeason() {
 }
 $('selSeason').onchange = e => { season = e.target.value; renderSeason(); };
 
+// ---------------- いまここを知らせる。位置はリンクの # 以降に入れる(サーバーには送られない)
+const MSG = ['ここにいるよ', 'ここで待ってる', '先に行くね', 'いまからリフトに乗るよ', '休憩中', 'もう帰るよ', 'ここに来て'];
+function placeName(la, lo) {
+  const p = [0, la, lo]; let b = null, bd = 120;
+  for (const l of R.lifts) for (const [q, n] of [[l.b, '乗り場'], [l.t, '降り場']]) { const d = Engine.dist(p, [0, ...q]); if (d < bd) { bd = d; b = `${l.n} ${n}付近`; } }
+  if (b) return b;
+  bd = 70; for (const c of R.courses) { const d = Engine.lineDist(c.g, la, lo); if (d < bd) { bd = d; b = `${c.n} コース付近`; } }
+  if (b) return b;
+  const o = R.other.find(x => la > x[1] && lo > x[2] && la < x[3] && lo < x[4]); if (o) return `${o[0]} エリア`;
+  let a = null, ad = 1200; for (const x of R.areas) { const d = Engine.dist(p, [0, x[1], x[2]]); if (d < ad) { ad = d; a = `${x[0]} エリア`; } }
+  return a || 'スキー場の外';
+}
+let hp = null, hSeq = 0; // hp: {la, lo, al, ac, t}
+function hereText() {
+  if (!hp) return ''; const n = $('hName').value.trim().slice(0, 12), i = $('hMsg').selectedIndex;
+  const u = `${location.origin}${location.pathname}#at-${hp.la.toFixed(5)}_${hp.lo.toFixed(5)}_${Math.round(hp.t / 1000).toString(36)}_${i}_${Math.round(hp.ac)}${n ? '_' + encodeURIComponent(n).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16)) : ''}`;
+  return `【五竜】${n ? n + ': ' : ''}${MSG[i]}(${hm(hp.t)})\n${placeName(hp.la, hp.lo)}${hp.al == null ? '' : `・標高約${int(Math.round(hp.al / 10) * 10)}m`}${hp.ac > 100 ? `\n※位置はおおまかです(誤差 約${int(hp.ac)}m)` : ''}\n地図で見る\n${u}`;
+}
+function hereShow(m) { const t = hereText(); $('hereTxt').textContent = m || t; $('hSend').disabled = $('hCopy').disabled = !t; }
+$('hMsg').innerHTML = MSG.map(m => `<option>${m}</option>`).join(''); $('hName').value = LS.get('name', '');
+$('hMsg').onchange = () => hp && hereShow(); $('hName').oninput = () => { LS.set('name', $('hName').value.trim()); if (hp) hereShow(); };
+$('here').onclick = () => {
+  if (TRIAL) return toast('お試し版では使えません'); hp = null; const k = ++hSeq; hereShow('現在地を調べています…'); $('hereDlg').showModal();
+  const l = rec && rec.pts[rec.pts.length - 1];
+  if (l && Date.now() - rec.last < 10000 && l[4] <= 50) { hp = { la: l[1], lo: l[2], al: l[3] == null ? null : l[3] + set.off, ac: l[4], t: Date.now() }; return hereShow(); }
+  navigator.geolocation.getCurrentPosition(p => { if (k !== hSeq) return; const c = p.coords; hp = { la: c.latitude, lo: c.longitude, al: c.altitude == null ? null : c.altitude + set.off, ac: c.accuracy, t: p.timestamp > 1e12 ? p.timestamp : Date.now() }; hereShow(); },
+    e => { if (k === hSeq) hereShow(e.code === 1 ? '位置情報が許可されていません。ブラウザの設定で許可してから、もう一度押してください。' : '現在地が分かりませんでした。空の見える場所で、もう一度押してください。'); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+};
+$('hNo').onclick = () => $('hereDlg').close(); $('hereDlg').onclose = () => { hSeq++; };
+$('hSend').onclick = async () => {
+  const text = hereText(); if (!text) return;
+  if (!navigator.share) { window.open('https://line.me/R/share?text=' + encodeURIComponent(text), '_blank', 'noopener'); return; }
+  try { await navigator.share({ text }); $('hereDlg').close(); } catch (e) { if (e.name !== 'AbortError') hereShow('共有画面を開けませんでした。「文をコピー」でLINEに貼り付けてください。\n\n' + text); }
+};
+$('hCopy').onclick = async () => { try { await navigator.clipboard.writeText(hereText()); $('hCopy').textContent = 'コピーしました'; setTimeout(() => $('hCopy').textContent = '文をコピー', 2000); } catch { $('hCopy').textContent = 'コピーできませんでした。文を長押ししてください'; } };
+
+// 届いたリンクを開いたときの画面
+let mapAt, at = null, atIv;
+function openAt(h) {
+  const m = /^at-(-?\d+\.\d+)_(-?\d+\.\d+)_([0-9a-z]+)_(\d+)_(\d+)(?:_(.*))?$/.exec(h), t = m ? parseInt(m[3], 36) * 1000 : 0; let n = '';
+  if (!m || Math.abs(+m[1]) > 85 || Math.abs(+m[2]) > 180 || !(t > 1.6e12 && t < 1e13)) { toast('リンクが正しくありません'); location.hash = 'rec'; return; }
+  try { n = decodeURIComponent(m[6] || '').slice(0, 12); } catch { }
+  at = { la: +m[1], lo: +m[2], t, msg: MSG[+m[4]] || MSG[0], ac: +m[5], n };
+  $('atMsg').textContent = (n ? n + ': ' : '') + at.msg; $('atG').href = `https://www.google.com/maps?q=${at.la},${at.lo}`; $('atMe').hidden = TRIAL;
+  $('atInfo').textContent = `${placeName(at.la, at.lo)}${at.ac > 30 ? `(誤差 約${int(at.ac)}m)` : ''}`;
+  if (!mapAt) mapAt = makeMap('mapAt'); mapAt.invalidateSize(); mapAt.track.clearLayers();
+  const g = [at.la, at.lo]; if (at.ac > 30) L.circle(g, { radius: at.ac, color: '#c4301c', weight: 1.5, fillOpacity: .1, interactive: false }).addTo(mapAt.track);
+  L.marker(g, { interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: `<div class="pin" style="transform:translate(-50%,-100%) translateY(8px);width:max-content"><b>${esc(n || at.msg)}</b><i></i></div>`, iconSize: [0, 0] }) }).addTo(mapAt.track);
+  mapAt.setView(g, 16, { animate: false }); atWhen(); clearInterval(atIv); atIv = setInterval(atWhen, 20000);
+}
+function atWhen() {
+  const s = Math.max(0, (Date.now() - at.t) / 1000), d = new Date(at.t), same = ymd(at.t) === ymd(Date.now());
+  $('atWhen').textContent = `${s < 90 ? 'たった今' : s < 3600 ? Math.round(s / 60) + '分前' : s < 86400 ? Math.floor(s / 3600) + '時間前' : Math.floor(s / 86400) + '日前'}の位置(${same ? '' : `${d.getMonth() + 1}/${d.getDate()} `}${hm(at.t)})`; $('atOld').hidden = s < 1800;
+}
+$('atMe').onclick = () => {
+  $('atMe').disabled = true; $('atMe').textContent = '調べています…'; const a = at, done = () => { $('atMe').disabled = false; $('atMe').textContent = '自分の位置も表示'; };
+  navigator.geolocation.getCurrentPosition(p => {
+    done(); if (a !== at || $('at').hidden) return; const c = p.coords, d = Engine.dist([0, c.latitude, c.longitude], [0, a.la, a.lo]);
+    if (mapAt.mine) mapAt.mine.remove(); mapAt.mine = L.circleMarker([c.latitude, c.longitude], { radius: 9, color: '#fff', weight: 3, fillColor: '#6a5a8c', fillOpacity: 1 }).bindTooltip('自分', { permanent: true, direction: 'top', className: 'lt', offset: [0, -8] }).addTo(mapAt.track);
+    $('atInfo').textContent = `${placeName(a.la, a.lo)}。ここから直線で約${d < 1000 ? int(Math.round(d / 10) * 10) + 'm' : km(d) + 'km'}`; mapAt.fitBounds([[a.la, a.lo], [c.latitude, c.longitude]], { padding: [60, 60], maxZoom: 17, animate: false });
+  }, e => { done(); toast(e.code === 1 ? '位置情報が許可されていません' : '自分の位置が分かりませんでした'); }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+};
+
 // ---------------- 設定
 $('layer').value = set.layer; $('off').value = set.off;
 $('layer').onchange = e => { set.layer = e.target.value; LS.set('set', set); redraw(); };
@@ -496,12 +559,13 @@ $('upd').onclick = async () => {
 
 // ---------------- 画面の切り替え
 function route() {
-  const h = location.hash.slice(1), v = h.startsWith('day-') ? 'day' : ['rec', 'log', 'season', 'data'].includes(h) ? h : TRIAL ? 'day' : 'rec';
-  for (const s of ['rec', 'log', 'day', 'season', 'data']) $(s).hidden = s !== v;
+  const h = location.hash.slice(1), v = h.startsWith('day-') ? 'day' : h.startsWith('at-') ? 'at' : ['rec', 'log', 'season', 'data'].includes(h) ? h : TRIAL ? 'day' : 'rec';
+  for (const s of ['rec', 'log', 'day', 'season', 'data', 'at']) $(s).hidden = s !== v;
   document.querySelectorAll('nav a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + (v === 'day' ? 'log' : v)));
   pause(); scrollTo(0, 0);
   if (v === 'rec') { if (!mapRec) { mapRec = makeMap('mapRec'); dot = me(); mapRec.on('dragstart', () => { follow = false; clearTimeout(mapRec.ft); mapRec.ft = setTimeout(() => follow = true, 15000); }); } mapRec.invalidateSize(); if (!rec) mapRec.fitBounds(R.bounds, { animate: false }); else tick(); }
   if (v !== 'log') picking = false; if (v === 'log') renderLog(); if (v === 'season') renderSeason();
+  clearInterval(atIv); if (v === 'at') openAt(h);
   if (v === 'day') openDay(h.startsWith('day-') ? h.slice(4) : shown()[0]?.id);
 }
 (async () => {

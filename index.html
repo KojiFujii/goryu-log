@@ -49,6 +49,7 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 .tiles div:nth-child(n+4){border-top:1px solid var(--line)}
 .tiles .n{display:block;font-size:30px;line-height:1.1}.tiles small{font-size:13px;color:var(--mute)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.two .btn{min-height:60px}
+#here{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:56px;margin:12px 0}
 .note{background:var(--soft);border-radius:10px;padding:12px 14px;font-size:14px;margin:12px 0}
 </style>
 <section id="rec">
@@ -62,8 +63,30 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
   <div class="map" id="mapRec"></div>
   <div class="wrap">
     <button id="start">記録を始める</button>
+    <button class="btn" id="here"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>いまここを知らせる</button>
     <div id="trialBox" class="note" hidden>この画面はお試し版です。ブラウザの制約で実際のGPSは使えないため、模擬の滑走を約40倍速で流します。</div>
     <div id="recNote" class="note"><b>画面を消すと記録が止まります。</b> 記録中は画面を消さない設定になります。「ポケットモード」にすると、真っ黒の画面で誤タッチを防いだまま記録が続きます。操作や確認は、必ず止まってから行ってください。</div>
+  </div>
+</section>
+
+<style>
+#mapAt{height:52vh;min-height:300px}
+#at .in{padding:calc(14px + env(safe-area-inset-top)) 0 14px;background:var(--red);color:#fff}
+#at .in h1{font-size:28px;overflow-wrap:anywhere}#at .in p{font-size:16px}
+#at .old{background:#201419;color:#fff;padding:10px 0;font-weight:700}
+#atInfo{font-size:17px;margin:14px 0}
+.pin{display:grid;justify-items:center}.pin b{background:var(--red);color:#fff;border:2px solid #fff;border-radius:9px;padding:2px 9px;font-size:14px;white-space:nowrap}.pin i{width:16px;height:16px;margin-top:3px;border-radius:50%;background:var(--red);border:3px solid #fff;box-shadow:0 0 0 1.5px #201419}
+#hereDlg{width:min(440px,calc(100vw - 24px))}
+#hereDlg label{display:block;font-size:14px;margin:12px 0}#hereDlg input,#hereDlg select{display:block;width:100%;min-height:48px;margin-top:4px;padding:0 12px;font-size:16px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)}
+#hereTxt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border-radius:10px;padding:12px 14px;margin:0 0 12px;font-size:15px;min-height:92px}
+#hereDlg .btn{width:100%;min-height:52px;margin-bottom:8px}#hereDlg .btn:disabled{opacity:.45}#hereDlg p.mute{margin:6px 0 0;font-size:13px}
+</style>
+<section id="at" hidden>
+  <div class="in"><div class="wrap"><h1 id="atMsg"></h1><p id="atWhen"></p></div></div>
+  <div class="old" id="atOld" hidden><div class="wrap">古い位置です。いまは別の場所にいるかもしれません。</div></div>
+  <div class="map" id="mapAt"></div>
+  <div class="wrap"><p id="atInfo"></p>
+    <div class="acts"><button class="btn main" id="atMe">自分の位置も表示</button><a class="btn" id="atG" target="_blank" rel="noopener" style="display:grid;place-items:center;text-decoration:none;color:inherit">Googleマップで開く</a></div>
   </div>
 </section>
 
@@ -227,6 +250,13 @@ dialog p{margin:8px 0 18px}dialog .two{margin:0}
 <div id="dark" hidden><div><p>記録中</p><p class="n" id="darkTxt"></p><p>解除するには長押し</p><div id="hold"><i></i></div></div></div>
 <div id="toast" role="status" hidden></div>
 <dialog id="dlg"><h2 id="dlgT"></h2><p id="dlgP"></p><div class="two"><button class="btn quiet" id="dlgN"></button><button class="btn main" id="dlgY"></button></div></dialog>
+<dialog id="hereDlg"><h2>いまここを知らせる</h2>
+  <label for="hMsg">用件<select id="hMsg"></select></label>
+  <label for="hName">名前(なくてもOK)<input id="hName" maxlength="12" autocomplete="nickname" placeholder="例: ゆき"></label>
+  <div id="hereTxt"></div>
+  <button class="btn main" id="hSend" disabled>LINEなどで送る</button><button class="btn quiet" id="hCopy" disabled>文をコピー</button><button class="btn quiet" id="hNo">閉じる</button>
+  <p class="mute">いまの位置を1回だけ伝えます。リンクを受け取った人は誰でも場所を見られます。けがや遭難のときは、スキー場のパトロールか110番・119番へ連絡してください。</p>
+</dialog>
 <input type="file" id="fGpx" accept=".gpx,application/gpx+xml,application/xml,text/xml,application/octet-stream" multiple hidden>
 <input type="file" id="fBak" accept=".json,application/json" hidden>
 <script src="leaflet.js"></script>
