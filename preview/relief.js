@@ -155,7 +155,7 @@ vec2 x=A.xy/A.w*S,y=B.xy/B.w*S,t=y-x;float L=length(t);t=L>.01?t/L:vec2(1,0);vec
     function fit(yaw, pitch) {
       const A = api.pts.length ? api.pts.filter((_, i, a) => i % Math.ceil(a.length / 160) === 0) : [[0, 0, zAt(0, 0) - G.z0]], c = basis(yaw, pitch), w = el.clientWidth || 390, h = el.clientHeight || 320, ty = Math.tan(FOV / 2), tx = ty * w / h; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
       for (const p of A) { const a = dot(p, c.r), b = dot(p, c.u); x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); }
-      const m = A.reduce((s, p) => s + dot(p, c.f), 0) / A.length, t0 = [0, 1, 2].map(i => c.r[i] * (x0 + x1) / 2 + c.u[i] * (y0 + y1) / 2 + c.f[i] * m); let lo = 350, hi = 14000, best = null;
+      const m = A.reduce((s, p) => s + dot(p, c.f), 0) / A.length, t0 = [0, 1, 2].map(i => c.r[i] * (x0 + x1) / 2 + c.u[i] * (y0 + y1) / 2 + c.f[i] * m); let lo = 900, hi = 14000, best = null;
       for (let q = 0; q < 18; q++) { // 上は山と空、下は文字の分をあける
         const d = (lo + hi) / 2, t = t0.map((v, i) => v + c.u[i] * d * ty * .13), e = t.map((v, i) => v - c.f[i] * d); let ok = true;
         for (const p of A) { const v = p.map((s, i) => s - e[i]), z = dot(v, c.f), a = dot(v, c.r) / z / tx, b = dot(v, c.u) / z / ty; if (z < 60 || Math.abs(a) > .82 || b > .42 || b < -.66) { ok = false; break; } }
