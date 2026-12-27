@@ -71,7 +71,6 @@ vec2 x=A.xy/A.w*S,y=B.xy/B.w*S,t=y-x;float L=length(t);t=L>.01?t/L:vec2(1,0);vec
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], nrm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
   const FOV = 40 * D, EX = 1.2; // 高さは1.2倍に強調する
 
-  let dbgL;
   function create(el) {
     const cv = document.createElement('canvas'), ov = document.createElement('div'); cv.className = 'rc'; ov.className = 'ro'; el.append(cv, ov);
     const gl = cv.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'low-power' }); if (!gl) { cv.remove(); ov.remove(); return null; }
@@ -84,7 +83,7 @@ vec2 x=A.xy/A.w*S,y=B.xy/B.w*S,t=y-x;float L=length(t);t=L>.01?t/L:vec2(1,0);vec
     // [名前, 個数, 型, 正規化, 間隔, 位置, インスタンス]
     const vao = (p, L) => { const v = gl.createVertexArray(); gl.bindVertexArray(v); for (const [b, n, c, ty, nm, st, of, dv] of L) { const i = gl.getAttribLocation(p, n); if (i < 0) continue; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, c, ty, nm, st, of); if (dv) gl.vertexAttribDivisor(i, dv); } return v; };
     const F = gl.FLOAT, quad = buf(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])), skyV = vao(P.sky, [[quad, 'k', 2, F, false, 0, 0]]), cor = buf(new Float32Array([0, -1, 0, 1, 1, -1, 1, 1]));
-    let G = null, N = null, land = [], tree = null, trk = null, lft = null, labels = [], mk = null, tk = null, home = null, cam = { t: [0, 0, 0], d: 4000, y: 0, p: 28 * D }, go = null, fol = false, raf = 0, lost = false, bufs = [], lastT = 0, ready = '';
+    let G = null, N = null, land = [], tree = null, trk = null, lft = null, labels = [], mk = null, tk = null, home = null, cam = { t: [0, 0, 0], d: 4000, y: 0, p: 28 * D }, go = null, fol = false, raf = 0, lost = false, bufs = [], lastT = 0, ready = '', slow = .02, cap = 2;
     const keep = b => (bufs.push(b), b);
     cv.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; ready = ''; api.onlost && api.onlost(); });
 
@@ -116,17 +115,17 @@ vec2 x=A.xy/A.w*S,y=B.xy/B.w*S,t=y-x;float L=length(t);t=L>.01?t/L:vec2(1,0);vec
       // 見る向き: 低い側から高い側を見上げる。真正面では奥行きがつぶれるので、少し斜めにする
       let sx = 0, sy = 0; for (let j = 0; j < n.H; j += 6) for (let i = 0; i < n.W; i += 6) { const w = n.h[j * n.W + i] - (lo + hi) / 2; sx += w * (i - n.W / 2) / n.W; sy -= w * (j - n.H / 2) / n.H; }
       G.up = Math.atan2(sy, sx); G.yaw = o.yaw != null ? (90 - o.yaw) * D : G.up;
-      const sa = G.yaw + 118 * D, se = 24 * D, sun = nrm([Math.cos(sa) * Math.cos(se), Math.sin(sa) * Math.cos(se), Math.sin(se)]), L = bake(n, sun), LF = bake(f, sun); dbgL = [L, LF, null, new Float32Array(n.W * n.H), new Float32Array(f.W * f.H)];
+      const sa = G.yaw + 118 * D, se = 24 * D, sun = nrm([Math.cos(sa) * Math.cos(se), Math.sin(sa) * Math.cos(se), Math.sin(se)]), L = bake(n, sun), LF = bake(f, sun);
       // コースとリフトの下は木を切り開く
       const pm = new Uint8Array(n.W * n.H), stamp = (g, r) => { for (let q = 1; q < g.length; q++) { const x1 = X(g[q - 1][1]) / n.m + n.ox, y1 = -Y(g[q - 1][0]) / n.m + n.oy, x2 = X(g[q][1]) / n.m + n.ox, y2 = -Y(g[q][0]) / n.m + n.oy, R = r / n.m + 1, dx = x2 - x1, dy = y2 - y1, l = dx * dx + dy * dy || 1; for (let j = Math.max(0, Math.floor(Math.min(y1, y2) - R)); j <= Math.min(n.H - 1, Math.max(y1, y2) + R); j++) for (let i = Math.max(0, Math.floor(Math.min(x1, x2) - R)); i <= Math.min(n.W - 1, Math.max(x1, x2) + R); i++) { const t = cl(((i - x1) * dx + (j - y1) * dy) / l), d = Math.hypot(i - x1 - dx * t, j - y1 - dy * t) * n.m, v = 255 * sm(r + 7, r - 5, d); if (v > pm[j * n.W + i]) pm[j * n.W + i] = v; } } };
       for (const p of o.pistes || []) { if (p.area) { const g = p.g.map(q => [X(q[1]) / n.m + n.ox, -Y(q[0]) / n.m + n.oy]), xs = g.map(q => q[0]), ys = g.map(q => q[1]); for (let j = Math.max(0, Math.floor(Math.min(...ys))); j <= Math.min(n.H - 1, Math.max(...ys)); j++) for (let i = Math.max(0, Math.floor(Math.min(...xs))); i <= Math.min(n.W - 1, Math.max(...xs)); i++) { let c2 = false; for (let a = 0, b = g.length - 1; a < g.length; b = a++) if ((g[a][1] > j) !== (g[b][1] > j) && i < (g[b][0] - g[a][0]) * (j - g[a][1]) / (g[b][1] - g[a][1]) + g[a][0]) c2 = !c2; if (c2) pm[j * n.W + i] = 255; } } else stamp(p.g, p.n ? 24 : 18); }
       for (const l of o.lifts || []) stamp(l, 7); for (const t of o.tracks || []) stamp(t, 14);
       const slope = (g, k, i, j) => Math.hypot(g.h[k + (i < g.W - 1 ? 1 : 0)] - g.h[k], g.h[k + (j < g.H - 1 ? g.W : 0)] - g.h[k]) / g.m;
-      dbgL[2] = pm; land.push(mesh(n, (k, A) => { dbgL[3][k] = wood(n.h[k], slope(n, k, k % n.W, k / n.W | 0), la) * (1 - pm[k] / 255); const i = k % n.W, j = k / n.W | 0; A[k * 4] = L[k] * 255; A[k * 4 + 1] = pm[k]; A[k * 4 + 2] = 255 * wood(n.h[k], slope(n, k, i, j), la) * (1 - pm[k] / 255); }));
+      land.push(mesh(n, (k, A) => { const i = k % n.W, j = k / n.W | 0; A[k * 4] = L[k] * 255; A[k * 4 + 1] = pm[k]; A[k * 4 + 2] = 255 * wood(n.h[k], slope(n, k, i, j), la) * (1 - pm[k] / 255); }));
       const ix = i => (i - f.ox) * f.m / n.m + n.ox, iy = j => (j - f.oy) * f.m / n.m + n.oy; // 手前の地形がある所は遠景を抜き、境目は少し重ねる
       const inN = (i, j) => { const a = ix(i), b = iy(j); return a > 1 && b > 1 && a < n.W - 2 && b < n.H - 2; };
       const fh = f.h; f.h = fh.slice(); for (let j = 0; j < f.H; j++) for (let i = 0; i < f.W; i++) if (inN(i, j)) f.h[j * f.W + i] -= 45;
-      land.push(mesh(f, (k, A) => { dbgL[4][k] = wood(fh[k], slope(f, k, k % f.W, k / f.W | 0), la); const i = k % f.W, j = k / f.W | 0; A[k * 4] = LF[k] * 255; A[k * 4 + 1] = 0; A[k * 4 + 2] = 255 * wood(f.h[k], slope(f, k, i, j), la); }, (i, j) => inN(i - 1, j - 1) && inN(i + 2, j + 2) && inN(i - 1, j + 2) && inN(i + 2, j - 1))); land[1].far = true; f.h = fh;
+      land.push(mesh(f, (k, A) => { const i = k % f.W, j = k / f.W | 0; A[k * 4] = LF[k] * 255; A[k * 4 + 1] = 0; A[k * 4 + 2] = 255 * wood(f.h[k], slope(f, k, i, j), la); }, (i, j) => inN(i - 1, j - 1) && inN(i + 2, j + 2) && inN(i - 1, j + 2) && inN(i + 2, j - 1))); land[1].far = true; f.h = fh;
       // 木
       let sd = 7; const rnd = () => (sd = sd * 16807 % 2147483647) / 2147483647, T = [], q = Math.max(17, Math.sqrt(n.W * n.H * n.m * n.m / 34000));
       for (let y = q; y < (n.H - 2) * n.m; y += q) for (let x = q; x < (n.W - 2) * n.m; x += q) {
@@ -174,7 +173,8 @@ vec2 x=A.xy/A.w*S,y=B.xy/B.w*S,t=y-x;float L=length(t);t=L>.01?t/L:vec2(1,0);vec
       raf = 0; if (!ready || lost || !el.clientWidth) return; const dt = Math.min(.1, (now - lastT) / 1000 || .016); lastT = now;
       if (fol && mk) { const k = 1 - Math.exp(-dt * 2.6), d = cl(home.d * .5, 420, 1500); cam.t = cam.t.map((v, i) => mix(v, mk[i], k)); if (go !== 'z') cam.d = mix(cam.d, d, 1 - Math.exp(-dt * 1.6)); }
       else if (go && go.t) { const k = 1 - Math.exp(-dt * 5); cam.t = cam.t.map((v, i) => mix(v, go.t[i], k)); cam.d = mix(cam.d, go.d, k); cam.y += Math.atan2(Math.sin(go.y - cam.y), Math.cos(go.y - cam.y)) * k; cam.p = mix(cam.p, go.p, k); if (Math.abs(cam.d - go.d) < 2 && Math.hypot(...cam.t.map((v, i) => v - go.t[i])) < 2) go = null; else kick(); }
-      const dpr = Math.min(2, devicePixelRatio || 1), w = el.clientWidth, h = el.clientHeight, W = Math.round(w * dpr), H = Math.round(h * dpr); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+      if (fol) { slow = slow * .92 + dt * .08; if (slow > .055 && cap > 1) { cap = Math.max(1, cap - .5); slow = .02; } } // 重い端末では細かさを下げる
+      const dpr = Math.min(cap, devicePixelRatio || 1), w = el.clientWidth, h = el.clientHeight, W = Math.round(w * dpr), H = Math.round(h * dpr); if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
       const b = eye(), { f, r, u, e } = b, ty = Math.tan(FOV / 2), tx = ty * w / h, zn = Math.max(8, cam.d * .03), zf = 26000, V = new Float32Array([r[0], u[0], -f[0], 0, r[1], u[1], -f[1], 0, r[2], u[2], -f[2], 0, -dot(r, e), -dot(u, e), dot(f, e), 1]);
       const M = mul(new Float32Array([1 / tx, 0, 0, 0, 0, 1 / ty, 0, 0, 0, 0, -(zf + zn) / (zf - zn), -1, 0, 0, -2 * zf * zn / (zf - zn), 0]), V), uH = 13000 + cam.d;
       gl.viewport(0, 0, W, H); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); let p = P.sky; gl.useProgram(p); gl.uniform3fv(p.u('F'), f); gl.uniform3fv(p.u('R'), r); gl.uniform3fv(p.u('U'), u); gl.uniform2f(p.u('T'), tx, ty); gl.bindVertexArray(skyV); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -203,7 +203,7 @@ vec2 x=A.xy/A.w*S,y=B.xy/B.w*S,t=y-x;float L=length(t);t=L>.01?t/L:vec2(1,0);vec
     };
     cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); pin = null; };
     function zoom(k) { cam.d = cl(cam.d * k, 220, 12000); if (fol) go = 'z'; kick(); }
-    const api = { dbg: () => ({ G, N, zAt, eye, hidden, L: dbgL }),
+    const api = {
       pts: [], load, track, zoom, redraw: kick, get ready() { return ready; }, get lost() { return lost; },
       turn: a => { cam.y += a * D; kick(); }, tilt: a => { cam.p = cl(cam.p + a * D, 8 * D, 80 * D); kick(); },
       home(anim = true) { if (!ready) return; home = null; const c = { ...cam, t: [...cam.t] }; frame(); if (anim && api.shown) { Object.assign(cam, c); go = { ...home }; } },

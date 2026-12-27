@@ -33,7 +33,7 @@ const Store = (() => {
   };
 })();
 let days = [], samples = [], pistes = [];
-const APP_VER = '10 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
+const APP_VER = '11 (2026-12-27)'; let stale = false; // 更新するときは sw.js の VER と一緒に上げる
 const fresh = () => { const u = new URL(location.href); u.searchParams.set('u', Date.now()); location.replace(u.href); };
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data !== 'new-version') return; e.ports[0]?.postMessage(1); if (rec || !$('wxForm').hidden) stale = true; else fresh(); });
 for (const c of R.courses) { const a = c.g.map(p => p[0]), o = c.g.map(p => p[1]); c.box = [Math.min(...a), Math.min(...o), Math.max(...a), Math.max(...o)]; }
@@ -90,7 +90,7 @@ function drawBase(m) {
   }
   for (const [n, a, o] of R.areas) L.marker([a, o], { interactive: false, keyboard: false, icon: L.divIcon({ className: '', html: `<span class="al">${esc(n)}</span>`, iconSize: [0, 0] }) }).addTo(m.base);
 }
-const redraw = () => { maps.forEach(drawBase); if (cur) drawProfile(); };
+const redraw = () => { maps.forEach(drawBase); if (cur && !$('day').hidden) { drawProfile(); if (!playing) sync3(A.segs.find(x => x.t0 === sel)); } };
 const me = () => L.marker(R.center, { interactive: false, keyboard: false, zIndexOffset: 900, icon: L.divIcon({ className: 'me', iconSize: [20, 20] }) });
 const RAMP = ['#f2a516', '#ee7118', '#dd3a1c', '#b0123f', '#7a0f57', '#3f0c52'], bin = v => Math.min(5, v * 3.6 / 70 * 6 | 0);
 // 再生と軌跡の対象。滑走もリフトもない記録では、移動全体を1区間として扱う
@@ -437,8 +437,41 @@ function focusSeg(fit) {
   for (const g of parts(A, s)) for (let i = g.a; i <= g.b; i++) seq.push([i, g]);
   const b = drawTrack(mapDay.track, A, s); pos = 0;
   if (fit) { const c = b || (s ? L.latLngBounds([[A.r.LA[s.a], A.r.LO[s.a]], [A.r.LA[s.b], A.r.LO[s.b]]]) : null); mapDay.fitBounds(c || R.bounds, { padding: [22, 22], maxZoom: A.segs.length ? 17 : 19, animate: false }); }
-  scale(s); drawProfile(); if (tab === 'ana') drawAna(s); seek(0);
+  scale(s); drawProfile(); if (tab === 'ana') drawAna(s); seek(0); sync3(s);
 }
+// ---------------- 立体の雪山。地形が読めないとき・範囲が広すぎるときは地図のまま
+let v3 = null, v3n = 0;
+const v3want = () => set.v3 !== false && !TRIAL;
+const boxPad = ([s, w, n, e]) => { const q = v => Math.round(v * 500) / 500, a = Math.max(.0042, (.02 - n + s) / 2), o = Math.max(.0052, (.026 - e + w) / 2); return [q(s - a), q(w - o), q(n + a), q(e + o)]; };
+const resortBox = () => boxPad([R.bounds[0][0], R.bounds[0][1], R.bounds[1][0], R.bounds[1][1]]);
+function dayBox() {
+  const r = A.r; if (!r || !r.n) return null; let s = 90, w = 180, n = -90, e = -180; for (const g of parts(A)) for (let i = g.a; i <= g.b; i++) { s = Math.min(s, r.LA[i]); n = Math.max(n, r.LA[i]); w = Math.min(w, r.LO[i]); e = Math.max(e, r.LO[i]); }
+  if (s > n || n - s > .075 || e - w > .09) return null; const [[a, b], [c, d]] = R.bounds; // 約8kmまで
+  if (inZone([0, s, w]) && inZone([0, n, e])) { s = Math.min(s, a); w = Math.min(w, b); n = Math.max(n, c); e = Math.max(e, d); } return boxPad([s, w, n, e]);
+}
+const MIXC = RAMP.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))), vcol = v => { const x = Math.max(0, Math.min(4.999, v * 3.6 / 70 * 6 - .5)), i = x | 0, t = x - i; return MIXC[i].map((c, k) => c + (MIXC[i + 1][k] - c) * t); };
+function v3ui(on) { $('v3d').classList.toggle('on', on); $('v3on').setAttribute('aria-pressed', on || !$('v3w').hidden); $('v3off').setAttribute('aria-pressed', !on && $('v3w').hidden); $('mapDay').inert = on; }
+function v3hide() { v3n++; $('v3w').hidden = true; if (v3) v3.follow(false); v3ui(false); $('v3d').hidden = true; }
+async function sync3(s, say) {
+  if (!v3want()) return v3hide(); const box = dayBox(), day = cur, me = ++v3n, no = m => { v3hide(); if (say) toast(m); }; if (!box) return no('移動の範囲が広いため、立体では表示できません');
+  try {
+    $('v3d').hidden = false; if (v3 && v3.lost) { $('v3d').querySelectorAll('.rc,.ro').forEach(e => e.remove()); v3 = null; }
+    if (!v3) { v3 = Relief.create($('v3d')); if (!v3) return no('この端末のブラウザは立体の表示に対応していません'); v3.onlost = () => v3hide(); $('v3d').api = v3; }
+    const key = [day.id, box, pistes.length].join(), r = A.r, seg = (g, st = 1) => { const o = []; for (let i = g.a; i <= g.b; i += st) o.push(i); return o; }, in3 = inZone([0, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2]);
+    if (v3.ready !== key) {
+      $('v3w').hidden = false; v3ui(false); await new Promise(q => setTimeout(q, 30));
+      await v3.load(key, { box, pistes: in3 ? pistes.concat(R.courses) : [], lifts: in3 ? R.lifts.map(l => [l.b, l.t]) : [], tracks: parts(A).filter(g => g.k !== 'lift').map(g => seg(g, 2).map(i => [r.LA[i], r.LO[i]])) });
+    }
+    if (me !== v3n || day !== cur) return; $('v3w').hidden = true;
+    v3.track(parts(A, s).filter(g => g.k !== 'lift').map(g => { const q = seg(g); return { g: q.map(i => [r.LA[i], r.LO[i]]), c: q.map(i => vcol(r.V[i])) }; }));
+    const L = {}; for (const g of s ? (s.k === 'run' ? [s] : []) : runsOf()) for (const q of Engine.sections(r, g, R.courses)) if (q.n && (!L[q.n] || q.dist > L[q.n].dist)) L[q.n] = q;
+    v3.labels(Object.values(L).sort((a, b) => b.dist - a.dist).slice(0, 7).map(q => { const i = (q.a + q.b) >> 1; return [q.n, r.LA[i], r.LO[i]]; }));
+    if (seq.length) { const i = seq[Math.round(pos * (seq.length - 1))][0]; v3.marker(r.LA[i], r.LO[i]); } else v3.marker(); v3ui(true); if (playing) v3.follow(true);
+  } catch (e) { console.warn(e); if (me === v3n) no(navigator.onLine ? '地形データを読み込めませんでした。地図で表示します' : '電波がないため地形を読み込めません。地図で表示します'); }
+}
+$('v3on').onclick = () => { set.v3 = true; LS.set('set', set); if (TRIAL) return toast('お試し版では使えません'); sync3(A.segs.find(x => x.t0 === sel), true); };
+$('v3off').onclick = () => { set.v3 = false; LS.set('set', set); v3hide(); mapDay.invalidateSize(); };
+$('v3in').onclick = () => v3 && v3.zoom(.75); $('v3out').onclick = () => v3 && v3.zoom(1.33); $('v3home').onclick = () => v3 && v3.home();
 // 横軸の位置 U(0〜1)。1本を分析するときは滑った距離、それ以外は時間(待ち時間は飛ばす)
 let U = [], V3 = [], D1 = 0, secs = [];
 function scale(s) {
@@ -489,20 +522,20 @@ $('sec').onclick = e => { const b = e.target.closest('[data-k]'); if (b && seq.l
 function seek(p) {
   if (!seq.length) { $('read').textContent = ''; mark.remove(); return; }
   pos = Math.max(0, Math.min(1, p)); const k = Math.round(pos * (seq.length - 1)), [i, g] = seq[k], r = A.r, ana = tab === 'ana', v = V3[k];
-  mark.setLatLng([r.LA[i], r.LO[i]]).addTo(mapDay); $('seek').value = U[k] * 1000;
+  mark.setLatLng([r.LA[i], r.LO[i]]).addTo(mapDay); if (v3 && v3.ready) v3.marker(r.LA[i], r.LO[i]); $('seek').value = U[k] * 1000;
   for (const el of ana ? [$('cS'), $('cZ')] : [$('prof')]) { const c = el.querySelector('.cl'); if (c) { const x = U[k] * el.viewBox.baseVal.width; c.setAttribute('x1', x); c.setAttribute('x2', x); } }
   let q = null; if (ana) { $('charts').setAttribute('aria-valuenow', Math.round(U[k] * 100)); $('charts').setAttribute('aria-valuetext', `時速${kmh(v)}キロ、標高${Math.round(r.Z[i])}メートル`); q = secs.findIndex(x => i >= x.a && i <= x.b); $('vS').textContent = kmh(v); $('vZ').textContent = r.has ? int(r.Z[i]) : '–'; [...$('sec').querySelectorAll('tbody tr')].forEach((e, j) => e.classList.toggle('on', j === q)); q = secs[q]; }
   $('read').innerHTML = `${esc(NAME(g))}${q && q.n ? ' ・ ' + esc(q.n) : ''}<br>${D1 > 0 ? `<b class="n">${(U[k] * D1 / 1000).toFixed(2)}</b> km地点 ・ ` : ''}<b class="n">${hm(r.T[i])}</b>${ana ? '' : ` ・ <b class="n">${kmh(v)}</b> km/h${r.has ? ` ・ <b class="n">${int(r.Z[i])}</b> m` : ''}`}`;
 }
 const PLAY = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l14 8-14 8z"/></svg>', PAUSE = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
-function pause() { cancelAnimationFrame(playing); playing = 0; $('play').innerHTML = PLAY; $('play').setAttribute('aria-label', 'リプレイを再生'); }
+function pause() { cancelAnimationFrame(playing); playing = 0; if (v3) v3.follow(false); $('play').innerHTML = PLAY; $('play').setAttribute('aria-label', 'リプレイを再生'); }
 $('play').onclick = () => {
   if (playing) return pause();
   if (seq.length < 2) return toast('位置データがほとんどないため、この記録は再生できません');
   { const r = A.r, X = seq.map(q => r.X[q[0]]), Y = seq.map(q => r.Y[q[0]]), rg = v => v.reduce((a, b) => Math.max(a, b), -1e9) - v.reduce((a, b) => Math.min(a, b), 1e9); if (Math.max(rg(X), rg(Y)) < 5) toast('ほとんど動いていない記録です。再生しても地図の印は動きません'); }
-  if (pos >= 1) seek(0); $('play').innerHTML = PAUSE; $('play').setAttribute('aria-label', '一時停止');
+  if (pos >= 1) seek(0); if (v3 && v3.ready) v3.follow(true); $('play').innerHTML = PAUSE; $('play').setAttribute('aria-label', '一時停止');
   const mv = seq[0][1].k === 'move', total = sel || mv ? Math.max(6, Math.min(mv ? 60 : 20, seq.length / 8)) : Math.max(20, Math.min(90, A.segs.length * 3)); let last = performance.now();
-  const f = t => { seek(pos + (t - last) / 1000 / total); last = t; if (!mapDay.getBounds().pad(-.1).contains(mark.getLatLng())) mapDay.panTo(mark.getLatLng(), { animate: false }); if (pos >= 1) pause(); else playing = requestAnimationFrame(f); };
+  const f = t => { seek(pos + (t - last) / 1000 / total); last = t; if (!mapDay.getBounds().pad(-.1).contains(mark.getLatLng())) mapDay.panTo(mark.getLatLng(), { animate: false }); if (pos >= 1) { pause(); if (v3) v3.home(); } else playing = requestAnimationFrame(f); };
   playing = requestAnimationFrame(f);
 };
 $('seek').oninput = e => { pause(); seekU(e.target.value / 1000); };
@@ -645,6 +678,7 @@ $('prep').onclick = async () => {
   if (TRIAL) return toast('お試し版では地図を保存できません');
   const [[s, w], [n, e]] = R.bounds, tx = (o, z) => Math.floor((o + 180) / 360 * 2 ** z), ty = (a, z) => { const r = a * Math.PI / 180; return Math.floor((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * 2 ** z); };
   const k = TILE[set.layer] ? set.layer : 'pale', u = []; for (const z of [14, 15, 16]) for (let x = tx(w, z); x <= tx(e, z); x++) for (let y = ty(n, z); y <= ty(s, z); y++) u.push(TILE[k][0].replace('{z}', z).replace('{x}', x).replace('{y}', y));
+  u.push(...Relief.urls(resortBox())); // 立体の地形
   $('prep').disabled = true; let ok = 0, i = 0;
   const work = async () => { while (i < u.length) { try { if ((await fetch(u[i++], { mode: 'cors' })).ok) ok++; } catch { } $('prep').textContent = `保存中 ${Math.min(i, u.length)}/${u.length}`; } };
   await Promise.all([work(), work(), work()]); const p = await loadPistes(true);
@@ -656,7 +690,7 @@ $('ver').textContent = APP_VER;
 $('upd').onclick = async () => {
   if (TRIAL) return toast('お試し版では使えません'); if (rec) return toast('記録中は更新できません。終了してから押してください'); if (!navigator.onLine) return toast('電波のある場所で押してください');
   $('upd').disabled = true; $('upd').textContent = '更新しています…';
-  try { const g = await navigator.serviceWorker.getRegistration(); if (g) await g.unregister(); for (const k of await caches.keys()) if (k.startsWith('app-')) await caches.delete(k); await Promise.all(['./', 'index.html', 'app.js', 'engine.js', 'data.js', 'leaflet.js', 'leaflet.css'].map(u => fetch(u, { cache: 'reload' }))); } catch { }
+  try { const g = await navigator.serviceWorker.getRegistration(); if (g) await g.unregister(); for (const k of await caches.keys()) if (k.startsWith('app-')) await caches.delete(k); await Promise.all(['./', 'index.html', 'app.js', 'engine.js', 'data.js', 'relief.js', 'leaflet.js', 'leaflet.css'].map(u => fetch(u, { cache: 'reload' }))); } catch { }
   fresh();
 };
 

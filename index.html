@@ -130,7 +130,7 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 </div></section>
 
 <style>
-#mapDay{height:42vh;min-height:270px}#day.ana #mapDay{height:24vh;min-height:165px}#day.ana #seek,#day.ana #prof,#day.ana .key{display:none}
+#mapDay{height:44vh;min-height:290px;z-index:0}#day.ana #mapDay{height:24vh;min-height:165px}#day.ana #seek,#day.ana #prof,#day.ana .key{display:none}
 #day .hd{padding-top:calc(6px + env(safe-area-inset-top))}
 #day .hero2{padding-top:4px}#day .hero2 .n{display:block;font-size:clamp(76px,25vw,112px);line-height:.88;font-weight:800;letter-spacing:-.02em}#day .hero2 .n small{font-size:.38em;letter-spacing:0}#day .hero2 p{font-weight:700;margin-top:8px}
 #day.ana .hd{--c:20px;padding-bottom:26px!important}#day.ana .hero2{display:none}
@@ -154,6 +154,14 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 #day .bar{display:flex;align-items:center;gap:8px;padding-top:calc(6px + env(safe-area-inset-top));padding-bottom:6px}
 #day .bar .btn{border:0;padding:0 8px}
 #day .bar h2{flex:1}#day .bar .mute{color:#fff}#day .bar .btn{margin-left:-10px}
+#v3d{position:absolute;inset:0;z-index:450;opacity:0;pointer-events:none;overflow:hidden;background:#3a3458}#v3d.on{opacity:1;pointer-events:auto;transition:opacity .4s}
+.rc{position:absolute;inset:0;width:100%;height:100%;touch-action:pan-y;cursor:grab}.ro{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.rl{position:absolute;left:0;top:0;padding:1px 7px 2px;border-radius:4px;background:#fff;color:#14110f;font-size:13px;font-weight:700;white-space:nowrap;visibility:hidden}.rl::after{content:"";position:absolute;left:50%;top:100%;width:2px;height:9px;margin-left:-1px;background:#fff}
+.rm{position:absolute;left:-10px;top:-10px;width:20px;height:20px;border-radius:50%;background:#e5432a;border:3px solid #fff;box-shadow:0 0 0 1.5px #14110f,0 2px 8px #0008}
+.v3b,.v3c{z-index:2}.v3b{position:absolute;right:10px;top:10px;display:grid;gap:1px;border-radius:6px;overflow:hidden;background:#cfc8c4}.v3b button{width:44px;height:44px;border:0;background:#fff;color:#14110f;font-size:24px;line-height:1;display:grid;place-items:center}
+#v3d~.key{bottom:26px}.v3c{position:absolute;left:0;bottom:0;padding:1px 6px;font-size:12px;color:#fff;background:#14110f99}.v3c a{color:inherit}
+.v3t{position:absolute;z-index:500;left:10px;top:10px;display:flex;border-radius:6px;overflow:hidden;box-shadow:0 1px 4px #0006}.v3t button{min-width:54px;min-height:44px;border:0;background:#fff;color:#14110f;font-weight:700;font-size:14px}.v3t [aria-pressed=true]{background:#14110f;color:#fff}
+#v3w{position:absolute;z-index:500;left:10px;top:62px;padding:4px 10px;border-radius:6px;background:#14110f;color:#fff;font-size:13px}
 .key{position:absolute;z-index:500;right:8px;bottom:20px;background:var(--bg);border-radius:8px;padding:5px 8px;font-size:13px;line-height:1.3;width:132px;pointer-events:none}
 .key i{display:block;height:7px;border-radius:4px;background:linear-gradient(90deg,#f2a516,#ee7118,#dd3a1c,#b0123f,#7a0f57,#3f0c52)}
 .key span{display:flex;justify-content:space-between}
@@ -195,7 +203,7 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 <section id="day" hidden>
   <div class="hd slant mt"><div class="wrap bar"><button class="btn" id="back" aria-label="ログ一覧へ戻る"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 4l-8 8 8 8"/></svg></button><h2 id="dayTitle"></h2><span class="mute" id="dayTag"></span></div><div class="wrap hero2" id="hero2"></div></div>
   <div class="wrap"><div class="tabs" role="tablist"><button role="tab" id="tabS" aria-controls="sumBox">まとめ</button><button role="tab" id="tabA" aria-controls="ana">分析</button></div></div>
-  <div class="map"><div id="mapDay"></div><div class="key">速度 km/h<i></i><span class="n"><span>0</span><span>35</span><span>70+</span></span></div></div>
+  <div class="map"><div id="mapDay"></div><div id="v3d" hidden><div class="v3b"><button id="v3in" aria-label="拡大">+</button><button id="v3out" aria-label="縮小">−</button><button id="v3home" aria-label="全体を表示"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div><p class="v3c">地形 <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院</a> / コース © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></p></div><div class="v3t" role="group" aria-label="表示の切り替え"><button id="v3on">立体</button><button id="v3off">地図</button></div><p id="v3w" role="status" hidden>立体を読み込み中…</p><div class="key">速度 km/h<i></i><span class="n"><span>0</span><span>35</span><span>70+</span></span></div></div>
   <div class="wrap">
     <div class="play"><button id="play" aria-label="リプレイを再生"></button><p id="read"></p></div>
     <svg id="prof" role="img" aria-label="標高の推移。色は速度"></svg>
@@ -263,7 +271,7 @@ main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
   <h2>アプリの版</h2><p class="mute">いまの版: <b id="ver"></b><br>新しい版は、開いたときに自動で切り替わります。変わらないときは下のボタンを押してください。記録は消えません。</p>
   <div class="acts"><button class="btn" id="upd">最新版に更新</button></div>
   <h2>判定のしくみ</h2><p class="mute"><b>1本の数え方:</b> リフトを降りてから、次のリフトに乗るまでを1本とします。途中で止まっても、15分未満なら同じ1本です。止まっていた時間は、滑走時間と平均速度に入れません。<br><b>リフトの判定:</b> 標高が上がり続けているか、リフトの線に沿って上へ進んでいるかで見分けます。リフトが途中で止まっても1回と数えます。<br><b>GPSの精度が悪いとき:</b> 記録は止めず、おおまかな位置でつなぎます。<br>最高速度は、GPSの1点だけの跳ねを除いた値です。スマホのGPSなので、速度と距離は目安です。</p>
-  <h2>データの出典</h2><p class="mute">リフトとコースの位置(コース名は公式コースガイドの図を参考に付与): © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)<br>背景地図: <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院 地理院タイル</a><br>天気・気温・風速・降雪: <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0)。気象モデルの計算値で、現地の実測ではありません。取得のとき、スキー場の位置と日付だけを送ります(スキー場の外で記録した日は、約1km単位に丸めた場所)。<br>個人用の非公式アプリです。スキー場とは関係ありません。</p>
+  <h2>データの出典</h2><p class="mute">リフトとコースの位置(コース名は公式コースガイドの図を参考に付与): © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)<br>背景地図・立体の標高: <a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院 地理院タイル</a><br>天気・気温・風速・降雪: <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a> (CC BY 4.0)。気象モデルの計算値で、現地の実測ではありません。取得のとき、スキー場の位置と日付だけを送ります(スキー場の外で記録した日は、約1km単位に丸めた場所)。<br>個人用の非公式アプリです。スキー場とは関係ありません。</p>
 </div></section>
 </main>
 
@@ -306,7 +314,7 @@ dialog p{margin:8px 0 18px}dialog .two{margin:0}
 <input type="file" id="fGpx" accept=".gpx,application/gpx+xml,application/xml,text/xml,application/octet-stream" multiple hidden>
 <input type="file" id="fBak" accept=".json,application/json" hidden>
 <script src="leaflet.js"></script>
-<script src="data.js"></script>
+<script src="data.js"></script><script src="relief.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
 </body>
