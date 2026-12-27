@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>コースの確認</title><link rel="stylesheet" href="leaflet.css"><style>body{margin:0}#m{height:100vh}.g{font:11px sans-serif;color:#ff0;text-shadow:0 0 2px #000,0 0 2px #000;white-space:nowrap}.c{color:#fff;font-weight:700;font-size:13px}</style><div id="m"></div><script src="leaflet.js"></script><script src="d4.js"></script><script>
+const Q=new URLSearchParams(location.search),[la,lo]=Q.get('c').split(',').map(Number),z=+Q.get('z')||16,m=L.map('m',{zoomControl:false,preferCanvas:true,fadeAnimation:false}).setView([la,lo],z);
+L.tileLayer(Q.get('l')==='std'?'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png':`https://cyberjapandata.gsi.go.jp/xyz/${Q.get('l')||'seamlessphoto'}/{z}/{x}/{y}.jpg`,{maxNativeZoom:Q.get('l')?17:18,maxZoom:20,attribution:'国土地理院'}).addTo(m);
+const st=+Q.get('s')||.001,b=m.getBounds(),t=(p,s,k)=>L.marker(p,{icon:L.divIcon({className:'',html:`<span class="g ${k||''}">${s}</span>`,iconSize:[0,0]})}).addTo(m);
+for(let a=Math.ceil(b.getSouth()/st)*st;a<b.getNorth();a+=st){L.polyline([[a,b.getWest()],[a,b.getEast()]],{color:'#ff0',weight:.6,opacity:.55}).addTo(m);t([a,b.getWest()],a.toFixed(4))}
+for(let o=Math.ceil(b.getWest()/st)*st;o<b.getEast();o+=st){L.polyline([[b.getSouth(),o],[b.getNorth(),o]],{color:'#ff0',weight:.6,opacity:.55}).addTo(m);t([b.getNorth(),o],o.toFixed(4))}
+for(const k in RESORTS){const r=RESORTS[k];for(const l of r.lifts){L.polyline([l.b,l.t],{color:'#4af',weight:2}).addTo(m);if(!Q.get('n'))t(l.t,l.n,'c')}if(!Q.get('x'))for(const c of r.courses){L.polyline(c.g,{color:'#f33',weight:3}).addTo(m);t(c.g[c.g.length>>1],c.n,'c')}}
+</script>

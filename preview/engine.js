@@ -108,7 +108,7 @@ const Engine = (() => {
           const wob = Math.sqrt(sw / Math.max(1, b - a - 8)); // 横ブレ: ターンしていれば大きい
           for (let k = a + 1; k <= b; k++) { pa += Math.hypot(X[k] - X[k - 1], Y[k] - Y[k - 1]); if (H[k] > .8) v.push(H[k]); off += onLift(L, X[k], Y[k])[1]; }
           v.sort((x, y) => x - y); const md = v[v.length >> 1], sp = v[Math.floor(v.length * .85)] - v[Math.floor(v.length * .15)];
-          if (md < cap && md > 1.1 && v[Math.floor(v.length * .95)] < cap * 1.25 && sp < Math.max(.9, md * .3) && off / (b - a) < 13 && wob < (L.g ? 3.5 : 1.9) && pa < 1.12 * go + 25) for (let k = a; k <= b; k++) dn[k] = li + 1;
+          if (md < cap && md > 1.1 && v[Math.floor(v.length * .95)] < cap * 1.25 && sp < Math.max(.9, md * .3) && off / (b - a) < 13 && wob < 1.9 && pa < 1.12 * go + 25) for (let k = a; k <= b; k++) dn[k] = li + 1;
         }
         i = Math.max(i, j);
       }
